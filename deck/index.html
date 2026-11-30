@@ -433,7 +433,7 @@ function connect() {
   ws.onopen = () => ws.send(JSON.stringify({ type: "hello" }));
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.type === "ok") { C.retry = 0; C.name = m.name || "PC"; C.lastErr = ""; C.rtt = 0; if (!st.usbOk) { st.usbOk = true; save(); } setStatus("on", C.name + " connecté"); if (!$("#setup").hidden) showDeck(); ping(); }
+    if (m.type === "ok") { C.retry = 0; C.name = m.name || "PC"; C.ver = m.version || 1; C.lastErr = ""; C.rtt = 0; if (!st.usbOk) { st.usbOk = true; save(); } setStatus("on", C.name + " connecté"); if (!$("#setup").hidden) showDeck(); ping(); }
     else if (m.type === "pong") { const t0 = C.pings.get(m.id); if (t0) { C.pings.delete(m.id); noteRtt(performance.now() - t0); } }
     else if (m.type === "error") { setStatus("err", "Mets à jour Stream Deck PC"); if (!$("#setup").hidden) $("#setErr").textContent = "Le programme du PC est une ancienne version : télécharge le dernier StreamDeckPC.exe."; ws.onclose = null; try { ws.close(); } catch (e) {} C.ws = null; clearTimeout(C.timer); C.timer = setTimeout(connect, 10000); }
     else if (m.type === "result") { const p = C.pending.get(m.id); if (p) { C.pending.delete(m.id); p(m.ok, m.reason, m); } }
@@ -723,11 +723,12 @@ function avKeys(dir, v) { return (dir > 0 ? "Volume +" : "Volume −") + (v != n
 }
 function volStep(t) {
   if (C.state !== "on" || !C.ws) { toast("PC non connecté. Branche le câble USB."); return; }
+  if ((C.ver || 1) < 2) { flashTile(t, false); toast("C'est encore l'ancien Stream Deck PC qui tourne : sur le PC, clic droit sur l'icône près de l'horloge → Quitter, puis lance la v1.0.35.", 6000); return; }
   if (AV.busy > 2) return;  // pas plus de 3 appuis en route à la fois
   const id = C.seq++; AV.busy++;
   try { C.ws.send(JSON.stringify({ type: "mixer_step", id, target: t.app, delta: AV.step * (t.dir > 0 ? 1 : -1) })); } catch (e) { AV.busy--; return; }
   try { navigator.vibrate && navigator.vibrate(8); } catch (x) {}
-  const tm = setTimeout(() => { if (C.pending.delete(id)) { AV.busy--; flashTile(t, false); toast("Le PC ne répond pas au volume : mets à jour Stream Deck PC."); } }, 2500);
+  const tm = setTimeout(() => { if (C.pending.delete(id)) { AV.busy--; flashTile(t, false); toast("Le PC ne répond pas au volume. Réessaie, ou relance Stream Deck PC sur le PC.", 4000); } }, 2500);
   C.pending.set(id, (ok, reason, m) => {
     clearTimeout(tm); AV.busy--;
     flashTile(t, ok);

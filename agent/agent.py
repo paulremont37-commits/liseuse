@@ -27,6 +27,7 @@ import websockets
 
 PORT = int(os.environ.get("DECK_PORT", "8765"))
 APP = "Stream Deck PC"
+PROTO = 2   # version du protocole envoyée à la tablette (2 = boutons Volume + / − d'une appli)
 DRYRUN = os.environ.get("DECK_DRYRUN") == "1" or sys.platform != "win32"
 
 # --------------------------------------------------------------------------- touches
@@ -299,7 +300,7 @@ async def handler(ws):
     if hello.get("type") != "hello":
         return
     no_delay(ws)
-    await ws.send(json.dumps({"type": "ok", "name": socket.gethostname(), "version": 1}))
+    await ws.send(json.dumps({"type": "ok", "name": socket.gethostname(), "version": PROTO}))
     with st.lock:
         st.clients[ws] = {"ip": ip, "since": time.time()}
     st.event("on", f"Tablette connectée ({ip})")
@@ -437,10 +438,45 @@ async def serve(st):
             await asyncio.sleep(3600)
 
 
+def close_old_instances():
+    """Ferme les autres Stream Deck PC encore ouverts (ancienne version restée près de l'horloge).
+    Renvoie le nombre de programmes fermés."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return 0
+    try:
+        import psutil
+        me = psutil.Process(os.getpid())
+        mine = {me.pid} | {p.pid for p in me.parents()} | {p.pid for p in me.children(recursive=True)}
+        old = []
+        for proc in psutil.process_iter(["pid", "name"]):
+            name = (proc.info.get("name") or "").lower()
+            if name.startswith("streamdeckpc") and name.endswith(".exe") and proc.info["pid"] not in mine:
+                old.append(proc)
+        for proc in old:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        psutil.wait_procs(old, timeout=4)
+        return len(old)
+    except Exception:
+        return 0
+
+
 def run_server(st):
     try:
         asyncio.run(serve(st))
     except OSError as e:
+        # Port pris : en général l'ancienne version encore ouverte près de l'horloge. On la ferme et on prend sa place.
+        n = close_old_instances()
+        if n:
+            st.event("info", "Ancienne version de Stream Deck PC fermée : celle-ci prend le relais.")
+            time.sleep(1.5)
+            try:
+                asyncio.run(serve(st))
+                return
+            except OSError as e2:
+                e = e2
         st.listening = False
         st.error = (f"Le port {st.port} est déjà pris : Stream Deck PC est sûrement déjà ouvert "
                     f"(regarde près de l'horloge). Détail : {e}")
