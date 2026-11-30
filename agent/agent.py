@@ -1,8 +1,9 @@
 """
-Stream Deck PC — reçoit les appuis de la tablette en Wi-Fi et envoie les raccourcis clavier.
+Stream Deck PC — reçoit les appuis de la tablette par le câble USB et envoie les raccourcis clavier.
 
 Sécurité :
-- n'accepte que les connexions qui donnent le bon code d'appairage (6 chiffres) ;
+- n'écoute que sur 127.0.0.1 : rien n'est ouvert sur le réseau ; la tablette arrive par le câble
+  (adb reverse, voir usb.py), après avoir été autorisée une fois sur la tablette (débogage USB) ;
 - n'exécute QUE des raccourcis clavier et des touches multimédia d'une liste fixe
   (aucune commande, aucun fichier, aucun programme lancé à distance).
 
@@ -196,6 +197,7 @@ class State:
         self.media = None           # musique en cours (media.py)
         self.media_info = ""
         self.rl = None              # session Rocket League (rl.py)
+        self.usb = {"state": "none", "text": ""}  # câble USB (usb.py)
         self.push = lambda msg: None  # envoie un message à toutes les tablettes (remplacé par serve)
 
     def event(self, kind, text, **extra):
@@ -218,7 +220,7 @@ class State:
                 "app": APP, "ip": self.ip, "port": self.port, "code": self.code, "error": self.error,
                 "listening": self.listening, "dryrun": DRYRUN, "host": socket.gethostname(),
                 "tablets": tablets, "presses": self.presses, "music": self.media_info,
-                "rl": self.rl.summary() if self.rl else None,
+                "rl": self.rl.summary() if self.rl else None, "usb": dict(self.usb),
                 "events": [e for e in self.events if e["seq"] > since], "seq": self.seq,
                 "autostart": autostart_on(), "canAutostart": bool(getattr(sys, "frozen", False) and sys.platform == "win32"),
                 "askAutostart": not self.cfg.get("askedAutostart") and bool(getattr(sys, "frozen", False) and sys.platform == "win32"),
@@ -287,26 +289,15 @@ def tune_windows():
 
 # --------------------------------------------------------------------------- serveur
 
-FAILS = {}  # ip -> (nombre d'échecs, heure du dernier)
-
-
 async def handler(ws):
     st = STATE
-    ip = ws.remote_address[0] if ws.remote_address else "?"
-    n, last = FAILS.get(ip, (0, 0))
-    if n >= 5 and time.time() - last < 60:
-        await ws.send(json.dumps({"type": "error", "reason": "trop d'essais, réessaie dans une minute"}))
-        return
+    ip = "USB"   # on n'écoute que sur 127.0.0.1 : la tablette arrive par le câble (adb reverse)
     try:
         hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
     except Exception:
         return
-    if hello.get("type") != "hello" or not secrets.compare_digest(str(hello.get("code", "")), st.code):
-        FAILS[ip] = (n + 1, time.time())
-        st.event("warn", f"Code refusé depuis {ip}")
-        await ws.send(json.dumps({"type": "error", "reason": "code incorrect"}))
+    if hello.get("type") != "hello":
         return
-    FAILS.pop(ip, None)
     no_delay(ws)
     await ws.send(json.dumps({"type": "ok", "name": socket.gethostname(), "version": 1}))
     with st.lock:
@@ -400,6 +391,11 @@ async def serve(st):
         asyncio.get_running_loop().create_task(media_mod.loop(st, lambda m: broadcast(st, m)))
     except Exception as e:
         st.media_info = f"Indisponible : {type(e).__name__}: {e}"
+    try:  # liaison par câble USB
+        import usb as usb_mod
+        asyncio.get_running_loop().create_task(usb_mod.loop(st, st.port))
+    except Exception as e:
+        st.usb = {"state": "noadb", "text": f"Liaison USB indisponible : {type(e).__name__}: {e}"}
     try:  # session Rocket League (API officielle du jeu)
         import rl as rl_mod
         asyncio.get_running_loop().create_task(rl_mod.loop(st, lambda m: broadcast(st, m)))
@@ -407,15 +403,12 @@ async def serve(st):
         st.event("warn", f"Stats Rocket League indisponibles : {type(e).__name__}: {e}")
         st.event("warn", "Musique en cours indisponible : " + st.media_info)
     # compression=None : messages minuscules, la compression ne ferait qu'ajouter du travail
-    async with websockets.serve(handler, "0.0.0.0", st.port, ping_interval=20, ping_timeout=20, max_size=4096, compression=None):
+    # 127.0.0.1 : uniquement le câble USB (adb reverse), rien d'ouvert sur le Wi-Fi
+    async with websockets.serve(handler, "127.0.0.1", st.port, ping_interval=20, ping_timeout=20, max_size=4096, compression=None):
         st.listening = True
-        st.event("info", f"Prêt : en attente de la tablette sur le port {st.port}.")
+        st.event("info", "Prêt : branche la tablette avec un câble USB.")
         while True:
-            await asyncio.sleep(30)
-            ip = local_ip()          # l'adresse peut changer (box redémarrée, Wi-Fi ↔ câble)
-            if ip != st.ip:
-                st.ip = ip
-                st.event("info", f"Nouvelle adresse du PC : {ip}")
+            await asyncio.sleep(3600)
 
 
 def run_server(st):
@@ -450,9 +443,8 @@ def console_main():
     print("=" * 52)
     print(f"  {APP}")
     print("=" * 52)
-    print("  Sur la tablette, entre :")
-    print(f"    Adresse : {st.ip}")
-    print(f"    Code    : {st.code}")
+    print("  Branche la tablette au PC avec un câble USB")
+    print("  (débogage USB activé sur la tablette).")
     print()
     print("  Laisse cette fenêtre ouverte (tu peux la réduire).")
     if DRYRUN:
@@ -514,6 +506,13 @@ if __name__ == "__main__":
             res["rl_status"] = rl_mod.api_status()[0]
         except Exception as e:
             res["rl_import"] = f"{type(e).__name__}: {e}"
+        try:
+            import usb as usb_mod
+            path = usb_mod.adb_path()
+            res["adb"] = usb_mod.adb("version")[1].splitlines()[0] if path else "absent"
+            usb_mod.stop()
+        except Exception as e:
+            res["adb"] = f"{type(e).__name__}: {e}"
         try:
             import gui  # noqa: F401
             res["gui_import"] = "ok"

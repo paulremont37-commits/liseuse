@@ -36,20 +36,20 @@ La clé de signature (`android/liseuse.keystore`) est dans le repo pour que chaq
 
 ## Stream Deck
 
-La même coque fait aussi un Stream Deck : la tablette devient une grille de gros boutons qui envoient des raccourcis à ton PC Windows en Wi-Fi (Discord, Voicemod, Medal, musique, volume).
+La même coque fait aussi un Stream Deck : la tablette devient une grille de gros boutons qui envoient des raccourcis à ton PC Windows par un câble USB, sans Wi-Fi (Discord, Voicemod, Medal, musique, volume).
 
 | Fichier (page Releases) | Où l'installer |
 | --- | --- |
 | `stream-deck.apk` | Sur la tablette |
 | `StreamDeckPC.exe` | Sur le PC (Windows) |
 
-1. Sur le PC, lance `StreamDeckPC.exe`. Windows peut afficher « Windows a protégé votre ordinateur » : clique sur **Informations complémentaires**, puis **Exécuter quand même**. Si le pare-feu demande, autorise les **réseaux privés**.
-2. La fenêtre affiche une adresse et un code à 6 chiffres. Tape-les sur la tablette. Elle montre aussi si la tablette est connectée, la latence et chaque appui reçu.
+1. Sur le PC, lance `StreamDeckPC.exe`. Windows peut afficher « Windows a protégé votre ordinateur » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+2. Une seule fois sur la tablette : active les Options de développement (7 appuis sur « Numéro de version ») puis **Débogage USB**. Branche la tablette au PC en USB et accepte **Toujours autoriser**. La fenêtre du PC montre l'état du câble, la latence et chaque appui reçu. Le programme fournit adb (outil officiel Android) pour relier la tablette par le câble.
 
 Fermer la fenêtre range le programme près de l'horloge (il continue de marcher) ; clic droit sur l'icône → **Quitter** pour l'arrêter. `StreamDeckPC.exe --console` lance l'ancienne version en invite de commande.
 3. Pour assigner un bouton dans Discord, Voicemod ou Medal : clique sur le champ du raccourci dans le logiciel, puis appuie sur le bouton de la tablette.
 
-Le programme PC n'exécute que des raccourcis clavier et des touches multimédia, et ne règle que des volumes (mixer) : aucune commande ni aucun fichier ne peut être lancé depuis la tablette, et il faut le code pour s'y connecter. Il envoie aussi à la tablette le titre en cours de lecture (case Musique) et ta session Rocket League (case Rocket League, lue via l'API officielle du jeu, à activer une fois depuis la fenêtre du programme).
+Le programme PC n'exécute que des raccourcis clavier et des touches multimédia, et ne règle que des volumes (mixer) : aucune commande ni aucun fichier ne peut être lancé depuis la tablette, et il n'écoute que sur le PC lui-même (127.0.0.1) : seule une tablette branchée et autorisée en débogage USB peut s'y relier. Il envoie aussi à la tablette le titre en cours de lecture (case Musique) et ta session Rocket League (case Rocket League, lue via l'API officielle du jeu, à activer une fois depuis la fenêtre du programme).
 
 ## Dogues (appli de fan LOSC, non officielle)
 

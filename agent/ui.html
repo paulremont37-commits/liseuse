@@ -52,6 +52,13 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.05fr) min
 .code{font-size:clamp(46px,7.6vw,84px);color:var(--amber);letter-spacing:.06em;text-shadow:0 0 22px color-mix(in srgb,var(--amber) 60%,transparent),0 0 2px #fff}
 .code i{font-style:normal;display:inline-block;width:.35em}
 .hint{color:var(--muted);margin:0;line-height:1.5}
+.steps{padding-left:20px;display:grid;gap:6px}.steps b{color:var(--fg,#fff)}
+.usb{display:flex;gap:16px;align-items:center}
+.usb svg{width:52px;height:52px;flex:none;color:var(--amber);filter:drop-shadow(0 0 10px color-mix(in srgb,var(--amber) 60%,transparent))}
+.usb b{display:block;font-family:var(--f-display);font-weight:800;font-size:clamp(24px,3.4vw,36px);line-height:1.1;color:var(--amber)}
+.usb span{color:var(--muted);display:block;margin-top:4px;line-height:1.45}
+.usb.on svg,.usb.on b{color:var(--cyan)}.usb.on svg{filter:drop-shadow(0 0 10px color-mix(in srgb,var(--cyan) 65%,transparent))}
+.usb.bad svg,.usb.bad b{color:var(--red)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 
 .btn{height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);padding:0 16px;font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;transition:border-color .15s,box-shadow .15s}
@@ -139,11 +146,9 @@ footer .right{display:flex;gap:8px;margin-left:auto}
   <main>
     <div class="leftcol">
     <section class="card pair" id="pair">
-      <h2>Sur la tablette, entre</h2>
-      <div class="field"><label>Adresse du PC</label><div class="big ip" id="ip">…</div></div>
-      <div class="field"><label>Code</label><div class="big code" id="code">… …</div></div>
-      <p class="hint" id="hint">La tablette et le PC doivent être sur la même box (Wi-Fi ou câble).</p>
-      <div id="codeZone" class="row"><button class="btn" data-act="new-code">Nouveau code</button></div>
+      <h2>Câble USB</h2>
+      <div class="usb" id="usb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v14"/><path d="m9 5 3-3 3 3"/><path d="M12 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/><path d="M12 12 7 9V7"/><rect x="5.5" y="5" width="3" height="2" rx=".5"/><path d="m12 10 5-2.5V6"/><circle cx="17" cy="5" r="1.2"/></svg><div><b id="usbTitle">…</b><span id="usbTxt"></span></div></div>
+      <ol class="hint steps" id="hint"><li>Sur la tablette, une seule fois : Paramètres → À propos → Informations sur le logiciel → touche 7 fois « Numéro de version ». Puis Options de développement → active <b>Débogage USB</b>.</li><li>Branche la tablette au PC avec un câble USB.</li><li>Sur la tablette, coche <b>Toujours autoriser</b> puis <b>Autoriser</b>.</li></ol>
     </section>
     <section class="card rlcard" id="rl">
       <h2>Rocket League <span class="n" id="rlState"></span></h2>
@@ -183,18 +188,18 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (n) {
       const t = s.tablets[0];
       st.className = "status on";
-      $("#statusTxt").innerHTML = `${n > 1 ? n + " tablettes connectées" : "Tablette connectée"} <small>· ${esc(t.ip)}${t.latency != null ? " · " + t.latency + " ms" : ""}</small>`;
-    } else { st.className = "status wait"; $("#statusTxt").textContent = s.listening ? "En attente de la tablette" : "Démarrage…"; }
-    // appairage
-    $("#ip").textContent = s.ip;
-    $("#code").innerHTML = esc(s.code.slice(0, 3)) + "<i></i>" + esc(s.code.slice(3));
+      $("#statusTxt").innerHTML = `Tablette connectée <small>· câble USB${t.latency != null ? " · " + t.latency + " ms" : ""}</small>`;
+    } else { st.className = "status wait"; $("#statusTxt").textContent = s.listening ? "En attente du câble" : "Démarrage…"; }
+    // câble USB
+    const u = s.usb || { state: "none", text: "" }, on = u.state === "linked";
+    $("#usb").className = "usb" + (on ? " on" : /noadb|error/.test(u.state) ? " bad" : "");
+    $("#usbTitle").textContent = n ? "Tablette connectée" : on ? "Tablette branchée" : u.state === "unauthorized" ? "À autoriser sur la tablette" : /noadb|error/.test(u.state) ? "Problème de câble" : "Branche la tablette";
+    $("#usbTxt").textContent = n ? "Tout passe par le câble, sans Wi-Fi. La tablette se recharge en même temps." : on ? "Ouvre le Stream Deck sur la tablette." : u.text;
+    $("#hint").hidden = on || !!n;
     const pair = $("#pair");
     let err = pair.querySelector(".errbox");
     if (s.error && !err) { err = document.createElement("div"); err.className = "errbox"; pair.insertBefore(err, $("#hint")); }
     if (err) { if (s.error) err.innerHTML = `<b>Le Stream Deck ne peut pas démarrer</b><span>${esc(s.error)}</span>`; else err.remove(); }
-    $("#codeZone").innerHTML = confirmNew
-      ? `<div class="confirm"><span>Les tablettes reliées seront déconnectées et devront entrer le nouveau code.</span><button class="btn" data-act="keep">Annuler</button><button class="btn primary" data-act="new-yes">Créer</button></div>`
-      : `<button class="btn" data-act="new-code">Nouveau code</button>`;
     // démarrage avec Windows
     $("#auto").setAttribute("aria-checked", String(!!s.autostart));
     $("#auto").hidden = !s.canAutostart;

@@ -425,16 +425,16 @@ function noteRtt(ms) {
 function connect() {
   clearTimeout(C.timer);
   if (C.ws) { try { C.ws.onclose = null; C.ws.close(); } catch (e) {} C.ws = null; }
-  if (!st.pc) { setStatus("off", "Pas de PC"); return; }
   setStatus("wait", "Connexion…");
-  let ws; try { ws = openSocket(`ws://${st.pc}:8765`); } catch (e) { return later(); }
+  // Par le câble USB : sur la tablette, 127.0.0.1:8765 mène au PC (relié par Stream Deck PC, « adb reverse »)
+  let ws; try { ws = openSocket(`ws://127.0.0.1:8765`); } catch (e) { return later(); }
   C.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", code: st.code }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello" }));
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.type === "ok") { C.retry = 0; C.name = m.name || "PC"; C.lastErr = ""; C.rtt = 0; setStatus("on", C.name + " connecté"); if (!$("#setup").hidden) showDeck(); ping(); }
+    if (m.type === "ok") { C.retry = 0; C.name = m.name || "PC"; C.lastErr = ""; C.rtt = 0; if (!st.usbOk) { st.usbOk = true; save(); } setStatus("on", C.name + " connecté"); if (!$("#setup").hidden) showDeck(); ping(); }
     else if (m.type === "pong") { const t0 = C.pings.get(m.id); if (t0) { C.pings.delete(m.id); noteRtt(performance.now() - t0); } }
-    else if (m.type === "error") { C.lastErr = m.reason || "refusé"; setStatus("err", "Code refusé"); if (!$("#setup").hidden) $("#setErr").textContent = "Le PC a refusé : " + C.lastErr + "."; ws.onclose = null; try { ws.close(); } catch (e) {} C.ws = null; }
+    else if (m.type === "error") { setStatus("err", "Mets à jour Stream Deck PC"); if (!$("#setup").hidden) $("#setErr").textContent = "Le programme du PC est une ancienne version : télécharge le dernier StreamDeckPC.exe."; ws.onclose = null; try { ws.close(); } catch (e) {} C.ws = null; clearTimeout(C.timer); C.timer = setTimeout(connect, 10000); }
     else if (m.type === "result") { const p = C.pending.get(m.id); if (p) { C.pending.delete(m.id); p(m.ok, m.reason); } }
     else if (m.type === "media") onMedia(m);
     else if (m.type === "mixer") onMixer(m);
@@ -443,9 +443,10 @@ function connect() {
   ws.onclose = () => { C.ws = null; if (C.state === "on") toast("Connexion au PC perdue. Nouvelle tentative…"); later(); };
 }
 function later() {
-  setStatus(C.lastErr ? "err" : "wait", C.lastErr ? "Code refusé" : "PC introuvable");
-  if (C.lastErr) return;
-  C.retry = Math.min(C.retry + 1, 5); C.timer = setTimeout(connect, [1500, 2000, 3000, 4000, 5000][C.retry - 1]);
+  C.lastErr = "";
+  setStatus("wait", "Câble débranché");
+  // le câble peut être rebranché à tout moment : on réessaie sans fin (un essai raté ne coûte rien)
+  C.retry = Math.min(C.retry + 1, 4); C.timer = setTimeout(connect, [1000, 2000, 3000, 4000][C.retry - 1]);
 }
 function sendKeys(keys, label) {
   return new Promise(res => {
@@ -465,7 +466,7 @@ function ping() {
 // Un petit message régulier garde la connexion (et le Wi-Fi) éveillés entre deux appuis
 let pingT = setInterval(ping, 5000);
 function pingEvery(ms) { clearInterval(pingT); pingT = setInterval(ping, ms); }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && C.state !== "on" && st.pc) connect(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && C.state !== "on") connect(); });
 
 /* ---------------- rendu ---------------- */
 function renderTabs() {
@@ -514,13 +515,11 @@ function showDeck() { $("#setup").hidden = true; $("#grid").hidden = false; rend
 function showSetup(msg) {
   $("#grid").hidden = true; const s = $("#setup"); s.hidden = false;
   s.innerHTML = `<div class="card">
-    <h1>Relier ton PC</h1>
-    <p>La tablette envoie les raccourcis à ton PC par le Wi-Fi. Les deux doivent être sur la même box.</p>
-    <ol class="steps"><li>Sur le PC, télécharge et lance <b>StreamDeckPC.exe</b> (page Releases du repo liseuse).</li><li>La fenêtre affiche une <b>adresse</b> et un <b>code</b>.</li><li>Tape-les ici.</li></ol>
-    <div class="row"><label class="field"><span>Adresse du PC</span><input id="pcIp" inputmode="decimal" placeholder="192.168.1.23" value="${esc(st.pc || "")}" autocomplete="off"></label>
-    <label class="field" style="flex:0 1 200px"><span>Code</span><input id="pcCode" inputmode="numeric" maxlength="6" placeholder="000000" value="${esc(st.code || "")}" autocomplete="off"></label></div>
+    <h1>Brancher ton PC</h1>
+    <p>La tablette parle au PC par le câble USB : pas besoin de Wi-Fi, et elle se recharge en même temps.</p>
+    <ol class="steps"><li>Sur le PC, lance <b>StreamDeckPC.exe</b> (dernière version, page Releases du repo liseuse).</li><li>Une seule fois sur la tablette : <b>Paramètres → À propos de la tablette → Informations sur le logiciel</b>, touche 7 fois <b>Numéro de version</b>. Puis <b>Paramètres → Options de développement</b> → active <b>Débogage USB</b>.</li><li>Branche la tablette au PC avec un câble USB.</li><li>Sur la tablette, coche <b>Toujours autoriser</b> puis touche <b>Autoriser</b>. C'est tout : ça se connecte tout seul.</li></ol>
     <p class="err" id="setErr">${esc(msg || "")}</p>
-    <div class="foot"><button class="btn" data-act="guide" style="margin-right:auto">Guide</button>${st.pc ? `<button class="btn" data-act="cancel-setup">Annuler</button>` : ""}<button class="btn primary" data-act="save-pc">Connecter</button></div></div>`;
+    <div class="foot"><button class="btn" data-act="guide" style="margin-right:auto">Guide</button>${st.usbOk ? `<button class="btn primary" data-act="cancel-setup">Retour</button>` : ""}</div></div>`;
 }
 
 /* ---------------- widget « musique en cours » (ce qui joue sur le PC : Deezer, Spotify…) ---------------- */
@@ -1081,7 +1080,7 @@ document.addEventListener("submit", e => {
 function openSettings(confirmReset) {
   $("#sheetRoot").innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true">
     <h2>Réglages</h2>
-    <div class="toggle-row" style="border:0"><div>PC<small>${st.pc ? esc(st.pc) + " · " + (C.state === "on" ? "connecté" : "non connecté") : "aucun"}</small></div><button class="btn" data-act="setup">Changer</button></div>
+    <div class="toggle-row" style="border:0"><div>PC<small>Câble USB · ${C.state === "on" ? esc(C.name) + " connecté" : "non branché"}</small></div><button class="btn" data-act="setup">Aide</button></div>
     <div class="toggle-row"><div>Colonnes</div><div class="chips">${[3, 4, 5, 6, 7].map(n => `<button class="chip" data-cols="${n}" aria-pressed="${st.cols === n}">${n}</button>`).join("")}</div></div>
     <div class="toggle-row"><div>Page « ${esc(st.pages[st.page].name)} »<small>Renommer ou supprimer la page affichée.</small></div><div class="chips"><button class="chip" data-act="rename-page">Renommer</button>${st.pages.length > 1 ? `<button class="chip" data-act="del-page">Supprimer</button>` : ""}</div></div>
     <div class="toggle-row"><div>Veille de l'écran<small>Sans toucher la tablette, l'écran passe au minimum et le Wi-Fi s'économise. Un toucher le rallume (sans appuyer sur un bouton).</small></div><div class="chips">${[[30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Jamais"]].map(([v, l]) => `<button class="chip" data-sleep="${v}" aria-pressed="${(st.sleep ?? 60) === v}">${l}</button>`).join("")}</div></div>
@@ -1101,14 +1100,14 @@ function openGuide() {
     <details open><summary>1. Installer le programme sur le PC</summary><div class="gbody"><ol>
       <li>Sur le PC, télécharge <b>StreamDeckPC.exe</b> depuis la page Releases du repo <b>liseuse</b> sur GitHub.</li>
       <li>Lance-le. Si Windows affiche « Windows a protégé votre ordinateur » : <b>Informations complémentaires</b>, puis <b>Exécuter quand même</b>.</li>
-      <li>Si le pare-feu demande, autorise les <b>réseaux privés</b>.</li>
       <li>Dans la fenêtre, réponds <b>Oui</b> à « Lancer Stream Deck PC avec Windows ? » pour ne plus avoir à le lancer.</li>
       <li>Fermer la fenêtre la range près de l'horloge (icône touche + éclair) : le Stream Deck continue de marcher. Pour l'arrêter : clic droit sur l'icône → <b>Quitter</b>.</li></ol></div></details>
-    <details><summary>2. Relier la tablette</summary><div class="gbody"><ol>
-      <li>La fenêtre du programme affiche une <b>adresse</b> et un <b>code à 6 chiffres</b>.</li>
-      <li>Sur la tablette : Réglages → PC → <b>Changer</b>, tape l'adresse et le code.</li>
+    <details><summary>2. Brancher la tablette (câble USB)</summary><div class="gbody"><ol>
+      <li>Une seule fois sur la tablette : Paramètres → À propos de la tablette → Informations sur le logiciel → touche 7 fois <b>Numéro de version</b>. Puis Paramètres → <b>Options de développement</b> → active <b>Débogage USB</b>.</li>
+      <li>Branche la tablette au PC avec un câble USB (un câble qui fait passer les données, pas seulement la charge).</li>
+      <li>Sur la tablette : coche <b>Toujours autoriser</b>, puis <b>Autoriser</b>.</li>
       <li>Le rond en haut à gauche passe au vert : c'est connecté.</li></ol>
-      La tablette et le PC doivent être sur la même box. La tablette se reconnecte toute seule si le PC redémarre.</div></details>
+      Pas besoin de Wi-Fi, et la tablette se recharge en même temps. Si tu débranches, elle se reconnecte toute seule quand tu rebranches.</div></details>
     <details><summary>3. Brancher Discord</summary><div class="gbody"><ol>
       <li>Dans Discord : Paramètres utilisateur → <b>Raccourcis clavier</b> → ajouter un raccourci.</li>
       <li>Choisis l'action pour couper le micro, clique sur le champ du raccourci, puis appuie sur <b>Micro</b> sur la tablette.</li>
@@ -1138,10 +1137,10 @@ function openGuide() {
       <li>Si un bouton affiche « Coupé » alors que ce n'est plus le cas : <b>Modifier</b>, touche le bouton, puis <b>Afficher inactif</b>. L'affichage se corrige sans rien envoyer.</li>
       <li>Les boutons de la page <b>Musique & PC</b> contrôlent Spotify, YouTube ou ton lecteur sans rien régler.</li></ul></div></details>
     <details><summary>Ça ne marche pas ?</summary><div class="gbody"><ul>
-      <li><b>Rond orange ou « PC introuvable »</b> : vérifie que StreamDeckPC est ouvert sur le PC et que les deux appareils sont sur le même Wi-Fi. Si l'adresse affichée par le PC a changé, mets-la à jour dans Réglages → PC.</li>
-      <li><b>« Code refusé »</b> : retape le code affiché dans la fenêtre du PC.</li>
+      <li><b>Rond orange ou « Câble débranché »</b> : vérifie que StreamDeckPC est ouvert sur le PC (la dernière version) et regarde sa carte <b>Câble USB</b>, elle dit quoi faire.</li>
+      <li><b>Le PC ne voit pas la tablette</b> : essaie un autre câble ou un autre port USB (beaucoup de câbles ne font que charger). Si ça ne marche toujours pas, installe les pilotes USB Samsung sur le PC.</li>
+      <li><b>« À autoriser sur la tablette »</b> : déverrouille la tablette, la fenêtre « Autoriser le débogage USB » attend dessus. Si elle n'apparaît pas, débranche et rebranche.</li>
       <li><b>Le bouton clignote en vert mais rien ne se passe</b> : la touche n'est pas encore assignée dans le logiciel (voir étapes 3 à 5).</li>
-      <li><b>Le pare-feu a bloqué le programme</b> : Paramètres Windows → Pare-feu → Autoriser une application → coche StreamDeckPC pour les réseaux privés.</li>
       <li><b>L'antivirus supprime le .exe</b> : c'est fréquent pour un programme non signé qui simule des touches. Ajoute-le aux exceptions si tu lui fais confiance.</li></ul></div></details>
     <div class="foot"><button class="btn" data-act="settings">Réglages</button><button class="btn primary" data-act="close">Fermer</button></div>
   </div></div>`;
@@ -1214,17 +1213,9 @@ document.addEventListener("click", async e => {
   else if (act === "settings") openSettings();
   else if (act === "setup") { $("#sheetRoot").innerHTML = ""; showSetup(); }
   else if (act === "cancel-setup") showDeck();
-  else if (act === "save-pc") {
-    const ip = $("#pcIp").value.trim(), code = $("#pcCode").value.trim();
-    if (!/^[\w.-]+$/.test(ip)) { $("#setErr").textContent = "Tape l'adresse affichée par le PC, par exemple 192.168.1.23."; return; }
-    if (!/^\d{6}$/.test(code)) { $("#setErr").textContent = "Le code fait 6 chiffres."; return; }
-    st.pc = ip; st.code = code; save(); C.lastErr = ""; C.retry = 0; $("#setErr").textContent = "Connexion…"; connect();
-    setTimeout(() => { if (!$("#setup").hidden && C.state !== "on" && !C.lastErr) $("#setErr").textContent = "Le PC ne répond pas. Vérifie que Stream Deck PC est ouvert et que la tablette est sur le même Wi-Fi."; }, 5000);
-  }
 });
-document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "pcCode") document.querySelector('[data-act="save-pc"]').click(); });
 window.liseuseBack = () => { if ($("#sheetRoot").innerHTML) { $("#sheetRoot").innerHTML = ""; draft = null; return true; } if (editing) { editing = false; render(); return true; } return true; };
-window.liseuseHome = () => { $("#sheetRoot").innerHTML = ""; draft = null; editing = false; if (st.pc) showDeck(); };
+window.liseuseHome = () => { $("#sheetRoot").innerHTML = ""; draft = null; editing = false; if (st.usbOk) showDeck(); };
 // Mise à jour automatique : dès que la nouvelle interface est téléchargée, on l'applique
 // au premier moment calme (aucune fenêtre ouverte, pas en modification, 20 s sans appui).
 let lastTouch = Date.now(), updatePending = false;
@@ -1289,12 +1280,13 @@ addEventListener("pointerdown", e => {            // sur window : passe avant to
   if (asleep) { e.preventDefault(); e.stopPropagation(); swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); wake(); return; }
   armSleep();
 }, true);
-window.liseuseWake = () => { if (C.state !== "on" && st.pc) connect(); paintBattery(); wake(); };
+window.liseuseWake = () => { if (C.state !== "on") connect(); paintBattery(); wake(); };
 
 /* ---------------- démarrage ---------------- */
 call("keepScreenOn", true);
 armSleep();
-if (st.pc) { showDeck(); connect(); } else { showSetup(); setStatus("off", "Pas de PC"); }
+if (st.usbOk) showDeck(); else showSetup();
+connect();
 call("ready");
 window.__deck = { st, C, sendKeys };
 })();
