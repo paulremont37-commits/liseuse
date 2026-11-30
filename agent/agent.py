@@ -3,7 +3,7 @@ Stream Deck PC — reçoit les appuis de la tablette par le câble USB et envoie
 
 Sécurité :
 - n'écoute que sur 127.0.0.1 : rien n'est ouvert sur le réseau ; la tablette arrive par le câble
-  (adb reverse, voir usb.py), après avoir été autorisée une fois sur la tablette (débogage USB) ;
+  (adb reverse, voir cable.py), après avoir été autorisée une fois sur la tablette (débogage USB) ;
 - n'exécute QUE des raccourcis clavier et des touches multimédia d'une liste fixe
   (aucune commande, aucun fichier, aucun programme lancé à distance).
 
@@ -197,7 +197,7 @@ class State:
         self.media = None           # musique en cours (media.py)
         self.media_info = ""
         self.rl = None              # session Rocket League (rl.py)
-        self.usb = {"state": "none", "text": ""}  # câble USB (usb.py)
+        self.usb = {"state": "none", "text": ""}  # câble USB (cable.py)
         self.push = lambda msg: None  # envoie un message à toutes les tablettes (remplacé par serve)
 
     def event(self, kind, text, **extra):
@@ -392,7 +392,7 @@ async def serve(st):
     except Exception as e:
         st.media_info = f"Indisponible : {type(e).__name__}: {e}"
     try:  # liaison par câble USB
-        import usb as usb_mod
+        import cable as usb_mod
         asyncio.get_running_loop().create_task(usb_mod.loop(st, st.port))
     except Exception as e:
         st.usb = {"state": "noadb", "text": f"Liaison USB indisponible : {type(e).__name__}: {e}"}
@@ -507,7 +507,7 @@ if __name__ == "__main__":
         except Exception as e:
             res["rl_import"] = f"{type(e).__name__}: {e}"
         try:
-            import usb as usb_mod
+            import cable as usb_mod
             path = usb_mod.adb_path()
             res["adb"] = usb_mod.adb("version")[1].splitlines()[0] if path else "absent"
             usb_mod.stop()

@@ -127,7 +127,7 @@ class App:
     def quit(self, *_):
         self.quitting = True
         try:
-            import usb as usb_mod
+            import cable as usb_mod
             usb_mod.stop()      # arrête adb : la tablette est libérée
         except Exception:
             pass

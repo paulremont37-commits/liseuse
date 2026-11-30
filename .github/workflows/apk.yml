@@ -74,7 +74,7 @@ jobs:
       - name: Fabriquer StreamDeckPC.exe
         run: |
           pip install -r agent/requirements.txt
-          pyinstaller --onefile --noconsole --name StreamDeckPC --icon agent/icon.ico --paths agent --hidden-import gui --hidden-import media --hidden-import mixer --hidden-import rl --hidden-import usb --collect-submodules pycaw --collect-submodules comtypes --collect-submodules winrt --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections --hidden-import winrt.windows.storage.streams --hidden-import winrt.windows.media.control --add-data "agent/ui.html;." --add-data "agent/icon.ico;." --add-data "agent/bricolage-800.woff2;." --add-data "agent/adb;adb" agent/agent.py
+          pyinstaller --onefile --noconsole --name StreamDeckPC --icon agent/icon.ico --paths agent --hidden-import gui --hidden-import media --hidden-import mixer --hidden-import rl --hidden-import cable --collect-submodules pycaw --collect-submodules comtypes --collect-submodules winrt --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections --hidden-import winrt.windows.storage.streams --hidden-import winrt.windows.media.control --add-data "agent/ui.html;." --add-data "agent/icon.ico;." --add-data "agent/bricolage-800.woff2;." --add-data "agent/adb;adb" agent/agent.py
 
       - name: Vérifier la musique en cours avant compilation
         shell: pwsh
