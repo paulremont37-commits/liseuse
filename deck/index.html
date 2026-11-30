@@ -96,6 +96,7 @@ button{cursor:pointer}
 .tile.media.w3 .ma{font-size:clamp(13px,1.5vw,18px)}
 .tile.media.w3 .mctl button{width:clamp(40px,4.4vw,58px);height:clamp(40px,4.4vw,58px)}
 .tile.mixertile .keys{opacity:1}
+.tile.voltile .keys{opacity:1;font-variant-numeric:tabular-nums}
 .sheet.mixer{width:min(900px,100%);padding:20px 22px 24px}
 .mxhead{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .mxhead h2{display:flex;align-items:center;gap:10px;margin:0}.mxhead h2 svg{width:26px;height:26px;color:var(--mod);filter:drop-shadow(0 0 6px var(--mod))}
@@ -435,7 +436,7 @@ function connect() {
     if (m.type === "ok") { C.retry = 0; C.name = m.name || "PC"; C.lastErr = ""; C.rtt = 0; if (!st.usbOk) { st.usbOk = true; save(); } setStatus("on", C.name + " connecté"); if (!$("#setup").hidden) showDeck(); ping(); }
     else if (m.type === "pong") { const t0 = C.pings.get(m.id); if (t0) { C.pings.delete(m.id); noteRtt(performance.now() - t0); } }
     else if (m.type === "error") { setStatus("err", "Mets à jour Stream Deck PC"); if (!$("#setup").hidden) $("#setErr").textContent = "Le programme du PC est une ancienne version : télécharge le dernier StreamDeckPC.exe."; ws.onclose = null; try { ws.close(); } catch (e) {} C.ws = null; clearTimeout(C.timer); C.timer = setTimeout(connect, 10000); }
-    else if (m.type === "result") { const p = C.pending.get(m.id); if (p) { C.pending.delete(m.id); p(m.ok, m.reason); } }
+    else if (m.type === "result") { const p = C.pending.get(m.id); if (p) { C.pending.delete(m.id); p(m.ok, m.reason, m); } }
     else if (m.type === "media") onMedia(m);
     else if (m.type === "mixer") onMixer(m);
     else if (m.type === "rl") onRl(m);
@@ -476,6 +477,7 @@ function renderTabs() {
 function tileHTML(t, span) {
   if (t.kind === "media") return mediaHTML(t, span || 1);
   if (t.kind === "rl") return rlHTML(t, span || 1);
+  if (t.kind === "appvol") return volTileHTML(t);
   if (t.kind === "mixer") return `<button class="tile mixertile" data-tile="${t.id}" style="--c:${COLORS[t.color] || COLORS.mod}">${ICONS.sliders}<span class="lbl">${esc(t.label || "Mixer")}</span><span class="keys">Volume par appli</span></button>`;
   const on = t.toggle && st.states[t.id];
   return `<button class="tile${on ? " on" : ""}" data-tile="${t.id}" style="--c:${COLORS[t.color] || COLORS.plain};--oc:${COLORS[t.onColor] || COLORS.clip}">
@@ -658,6 +660,7 @@ function mixRow(id, name, vol, mute, sub, big) {
   </div>`;
 }
 function onMixer(m) {
+  if (m.ok) { AV.apps = m.apps; AV.at = Date.now(); if (m.master) AV.vols.master = m.master.vol; m.apps.forEach(a => { AV.vols[a.id] = a.vol; }); paintAvApps(); }
   clearTimeout(MX.wait);
   const body = $("#mxBody"); if (!body) return;
   if (!m.ok) { body.innerHTML = `<p class="mxnote">Mixer indisponible sur le PC : ${esc(m.reason || "erreur")}.</p>`; return; }
@@ -707,6 +710,46 @@ document.addEventListener("click", e => {
   try { navigator.vibrate && navigator.vibrate(8); } catch (x) {}
 });
 
+/* ---------------- boutons Volume + / Volume − d'une appli ---------------- */
+// Chaque appui monte ou baisse le volume de l'appli choisie de AV.step points (2 %). Rester appuyé répète.
+const AV = { step: 2, apps: null, at: 0, vols: {}, busy: 0 };
+const VOLDIR = { 1: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15 12h7M18.5 8.5v7"/></svg>',
+  "-1": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15 12h7"/></svg>' };
+function volTileHTML(t) {
+  const v = AV.vols[t.app];
+  return `<button class="tile voltile" data-tile="${t.id}" style="--c:${COLORS[t.color] || COLORS.sound}">${VOLDIR[t.dir > 0 ? 1 : -1]}<span class="lbl">${esc(t.label || t.appName || "Volume")}</span><span class="keys" data-avkeys="${esc(t.app || "")}" data-avsign="${t.dir > 0 ? 1 : -1}">${avKeys(t.dir, v)}</span></button>`;
+}
+function avKeys(dir, v) { return (dir > 0 ? "Volume +" : "Volume −") + (v != null ? " · " + v + " %" : "");
+}
+function volStep(t) {
+  if (C.state !== "on" || !C.ws) { toast("PC non connecté. Branche le câble USB."); return; }
+  if (AV.busy > 2) return;  // pas plus de 3 appuis en route à la fois
+  const id = C.seq++; AV.busy++;
+  try { C.ws.send(JSON.stringify({ type: "mixer_step", id, target: t.app, delta: AV.step * (t.dir > 0 ? 1 : -1) })); } catch (e) { AV.busy--; return; }
+  try { navigator.vibrate && navigator.vibrate(8); } catch (x) {}
+  const tm = setTimeout(() => { if (C.pending.delete(id)) { AV.busy--; flashTile(t, false); toast("Le PC ne répond pas au volume : mets à jour Stream Deck PC."); } }, 2500);
+  C.pending.set(id, (ok, reason, m) => {
+    clearTimeout(tm); AV.busy--;
+    flashTile(t, ok);
+    if (ok && m) { AV.vols[t.app] = m.vol; grid.querySelectorAll(`[data-avkeys="${CSS.escape(t.app)}"]`).forEach(k => { k.textContent = avKeys(+k.dataset.avsign, m.vol); }); }
+    else toast(`${t.appName || "Appli"} : ${reason || "échec"}.`);
+  });
+}
+function flashTile(t, ok) { const el = grid.querySelector(`[data-tile="${t.id}"]`); if (el) { el.classList.remove("ok", "fail"); void el.offsetWidth; el.classList.add(ok ? "ok" : "fail"); } }
+function avAppsHTML() {
+  const d = draft; if (!d) return "";
+  const list = [{ id: "master", name: "Volume général" }, ...(AV.apps || []).filter(a => a.id !== "system").map(a => ({ id: a.id, name: a.name })), ...((AV.apps || []).some(a => a.id === "system") ? [{ id: "system", name: "Sons système" }] : [])];
+  if (d.app && !list.some(a => a.id === d.app)) list.push({ id: d.app, name: d.appName || d.app, off: true });
+  return `<div class="chips">${list.map(a => `<button class="chip" data-avapp="${esc(a.id)}" data-avname="${esc(a.name)}" aria-pressed="${d.app === a.id}">${esc(a.name)}${a.off ? " (fermée)" : ""}</button>`).join("")}</div>
+    <p class="hint-s">${C.state !== "on" ? "Branche le PC pour voir ses applis." : AV.apps ? "Une appli apparaît ici quand elle est ouverte sur le PC et utilise le son (lance-la puis attends 1 s)." : "Chargement des applis du PC…"}</p>`;
+}
+function paintAvApps() { const el = $("#avApps"); if (el) el.innerHTML = avAppsHTML(); }
+let avPoll = 0;
+function pollAvApps() {
+  clearInterval(avPoll); mixSend({ type: "mixer_get" });
+  avPoll = setInterval(() => { if (!$("#avApps")) { clearInterval(avPoll); return; } mixSend({ type: "mixer_get" }); }, 1500);
+}
+
 /* ---------------- appuis ---------------- */
 const grid = $("#grid");
 // Le raccourci part dès que le doigt touche le bouton (pas au relâchement) : on gagne le temps d'appui.
@@ -720,6 +763,9 @@ document.addEventListener("pointerdown", e => {
   const mk = e.target.closest("[data-mkey]");
   gest = { pid: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), el, mk, swipe: false, dead: false, dx: 0, pts: [[performance.now(), e.clientX]] };
   if (mk) mk.classList.add("down"); else if (el) el.classList.add("down");
+  // Volume + / − : rester appuyé fait monter ou descendre en continu
+  const vt = el && findTile(el.dataset.tile);
+  if (vt && vt.kind === "appvol") { const g = gest; g.hold = setTimeout(() => { if (gest !== g || g.swipe || g.dead) return; g.rep = true; volStep(vt); g.iv = setInterval(() => volStep(vt), 140); }, 420); }
 }, true);
 addEventListener("pointermove", e => {
   const g = gest; if (!g || e.pointerId !== g.pid) return;
@@ -727,8 +773,9 @@ addEventListener("pointermove", e => {
   g.dx = dx; const now = performance.now(); g.pts.push([now, e.clientX]); while (g.pts.length > 2 && now - g.pts[0][0] > 120) g.pts.shift();
   if (!g.swipe && !g.dead) {
     if (Math.abs(dx) > 22 && Math.abs(dx) > Math.abs(dy) * 1.3 && st.pages.length > 1) {
-      g.swipe = true; unpress(g); grid.style.transition = "none"; SW.measure();
-    } else if (Math.hypot(dx, dy) > 28) { g.dead = true; unpress(g); }
+      if (g.rep) { g.dead = true; } else { g.swipe = true; unpress(g); grid.style.transition = "none"; SW.measure(); }
+      stopHold(g);
+    } else if (Math.hypot(dx, dy) > 28) { g.dead = true; unpress(g); stopHold(g); }
   }
   if (g.swipe) {
     const n = st.page + (dx < 0 ? 1 : -1);
@@ -737,16 +784,18 @@ addEventListener("pointermove", e => {
     setX(has ? dx : dx * 0.25);
   }
 }, { passive: true });
+function stopHold(g) { clearTimeout(g.hold); clearInterval(g.iv); g.hold = g.iv = 0; }
 function unpress(g) { if (g.el) g.el.classList.remove("down"); if (g.mk) g.mk.classList.remove("down"); }
 addEventListener("pointerup", e => {
   const g = gest; if (!g || e.pointerId !== g.pid) return;
-  gest = null; unpress(g);
+  gest = null; unpress(g); stopHold(g);
   const dx = e.clientX - g.x0, dt = performance.now() - g.t0;
   if (g.swipe) { endSwipe(g, dx); return; }
   if (g.dead || !g.el) return;
   const t = findTile(g.el.dataset.tile); if (!t) return;
   if (t.kind === "media") { mediaPress(g.mk ? g.mk.dataset.mkey : "media_play_pause", g.mk || g.el); return; }
   if (t.kind === "rl") { swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); openRl(); return; }
+  if (t.kind === "appvol") { if (!g.rep) volStep(t); return; }
   if (t.kind === "mixer") {
     // Au doigt, Android envoie un « clic » juste après le relâchement : il tomberait sur le fond du panneau
     // qui vient de s'ouvrir et le refermerait aussitôt. On l'ignore.
@@ -757,7 +806,7 @@ addEventListener("pointerup", e => {
 });
 addEventListener("pointercancel", e => {
   const g = gest; if (!g || e.pointerId !== g.pid) return;
-  gest = null; unpress(g);
+  gest = null; unpress(g); stopHold(g);
   // Si Android reprend le geste en cours de route, on décide quand même avec le dernier mouvement connu
   if (g.swipe) endSwipe(g, g.dx);
 });
@@ -896,7 +945,7 @@ grid.addEventListener("click", e => {
   if (el.classList.contains("slot")) return openEditor(null, +el.dataset.slot);
   const t = findTile(el.dataset.tile); if (!t) return;
   if (editing) return openEditor(t);
-  if (e.detail === 0) { if (t.kind === "rl") openRl(); else if (t.kind === "mixer") openMixer(); else if (t.kind === "media") { const mk = e.target.closest("[data-mkey]"); mediaPress(mk ? mk.dataset.mkey : "media_play_pause", el); } else press(t); } // clavier : pas de pointerdown
+  if (e.detail === 0) { if (t.kind === "appvol") volStep(t); else if (t.kind === "rl") openRl(); else if (t.kind === "mixer") openMixer(); else if (t.kind === "media") { const mk = e.target.closest("[data-mkey]"); mediaPress(mk ? mk.dataset.mkey : "media_play_pause", el); } else press(t); } // clavier : pas de pointerdown
 });
 async function press(t) {
   const sent = sendKeys(t.keys, t.label); // part tout de suite
@@ -921,7 +970,22 @@ function openEditor(t, slot) {
 }
 function drawEditor(confirmDel) {
   const d = draft;
-  const typeRow = d.isNew ? `<div class="chips" style="margin-bottom:14px"><button class="chip" data-tkind="button" aria-pressed="${d.kind !== "media"}">Bouton</button><button class="chip" data-tkind="media" aria-pressed="${d.kind === "media"}">${ICONS.music} Musique en cours</button><button class="chip" data-tkind="mixer" aria-pressed="${d.kind === "mixer"}">${ICONS.sliders} Mixer</button><button class="chip" data-tkind="rl" aria-pressed="${d.kind === "rl"}">${RLICON} Rocket League</button></div>` : "";
+  const typeRow = d.isNew ? `<div class="chips" style="margin-bottom:14px"><button class="chip" data-tkind="button" aria-pressed="${!d.kind}">Bouton</button><button class="chip" data-tkind="media" aria-pressed="${d.kind === "media"}">${ICONS.music} Musique en cours</button><button class="chip" data-tkind="mixer" aria-pressed="${d.kind === "mixer"}">${ICONS.sliders} Mixer</button><button class="chip" data-tkind="rl" aria-pressed="${d.kind === "rl"}">${RLICON} Rocket League</button><button class="chip" data-tkind="appvol" aria-pressed="${d.kind === "appvol"}">${VOLDIR[1]} Volume d'une appli</button></div>` : "";
+  if (d.kind === "appvol") {
+    $("#sheetRoot").innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true">
+      <h2>${d.isNew ? "Nouvelle case" : "Volume d'une appli"}</h2>${typeRow}
+      <div class="help">Chaque appui monte ou baisse le volume de l'appli de ${AV.step} %. Reste appuyé pour aller plus vite. Monter réactive le son s'il était coupé.</div>
+      <h3>Appli</h3><div id="avApps">${avAppsHTML()}</div>
+      <h3>Bouton</h3><div class="chips"><button class="chip" data-avdir="1" aria-pressed="${d.dir > 0}">${VOLDIR[1]} Volume +</button><button class="chip" data-avdir="-1" aria-pressed="${d.dir < 0}">${VOLDIR[-1]} Volume −</button></div>
+      ${d.isNew ? `<div class="toggle-row" style="margin-top:12px"><div>Créer aussi le bouton ${d.dir > 0 ? "Volume −" : "Volume +"}<small>Il est placé dans la case libre suivante.</small></div><button class="switch" role="switch" data-act="av-twin" aria-checked="${d.twin !== false}" aria-label="Créer aussi l'autre bouton"></button></div>` : ""}
+      <label class="field" style="margin-top:14px"><span>Nom</span><input id="eLabel" maxlength="24" value="${esc(d.label || "")}" placeholder="${esc((d.appName || "Appli") + (d.dir > 0 ? " +" : " −"))}"></label>
+      <h3>Couleur</h3><div class="chips">${Object.entries(COLORS).map(([k, v]) => `<button class="sw" style="--c:${v}" data-color="${k}" aria-pressed="${d.color === k}" aria-label="${k}"></button>`).join("")}</div>
+      ${confirmDel ? `<div class="confirm"><span>Supprimer ce bouton ?</span><button class="btn" data-act="keep">Garder</button><button class="btn danger solid" data-act="del-yes">Supprimer</button></div>` : ""}
+      <div class="foot">${d.isNew ? "" : `<button class="btn danger left" data-act="del">Supprimer</button>`}<button class="btn" data-act="av-test">Tester</button><button class="btn" data-act="close">Annuler</button><button class="btn primary" data-act="save-tile">Enregistrer</button></div>
+    </div></div>`;
+    if (!AV.apps || Date.now() - AV.at > 3000) pollAvApps(); else { clearInterval(avPoll); avPoll = setInterval(() => { if (!$("#avApps")) { clearInterval(avPoll); return; } mixSend({ type: "mixer_get" }); }, 1500); }
+    return;
+  }
   if (d.kind === "mixer") {
     $("#sheetRoot").innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true">
       <h2>${d.isNew ? "Nouvelle case" : "Mixer"}</h2>${typeRow}
@@ -1066,7 +1130,7 @@ async function pickLogo(name) {
 }
 
 function readDraft() {
-  const l = $("#eLabel"); if (l) draft.label = l.value.trim() || draft.label;
+  const l = $("#eLabel"); if (l) draft.label = draft.kind === "appvol" ? l.value.trim() : (l.value.trim() || draft.label);
   const o = $("#eOn"); if (o) draft.onLabel = o.value.trim();
   const k = $("#eKey"); if (k) { const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = [...mods, k.value]; }
 }
@@ -1126,6 +1190,7 @@ function openGuide() {
       <li><b>Images</b> : dans la fiche d'un bouton, onglet <b>Images en ligne</b> (banques d'images libres) ou <b>Lien d'image</b> (colle l'adresse d'une image trouvée n'importe où). L'image est recadrée et copiée dans le bouton, rien n'est enregistré sur la tablette.</li>
       <li><b>Logos</b> : dans la fiche d'un bouton, cherche un logo en ligne (Discord, Spotify, Twitch…) sous les icônes. Il est copié dans le bouton : il reste affiché sans connexion. Les logos d'une couleur prennent la couleur du bouton.</li>
       <li><b>Rocket League</b> : touche une case vide (+) en modification et choisis <b>Rocket League</b> (1 à 3 cases). Elle montre ta session (victoires, défaites, série) ; touche-la pour le détail. La session s'affiche aussi sur l'écran de veille. À activer une fois dans Stream Deck PC (carte Rocket League).</li>
+      <li><b>Volume d'une appli</b> : touche une case vide (+) en modification et choisis <b>Volume d'une appli</b>, puis l'appli (Discord, Deezer, Rocket League, Chrome… elle doit être ouverte sur le PC) et Volume + ou Volume −. L'autre bouton est créé juste à côté. Chaque appui change le volume de ${AV.step} % ; reste appuyé pour aller plus vite.</li>
       <li><b>Mixer</b> : bouton à curseurs en haut à droite (ou une case Mixer : touche une case vide (+) en modification et choisis <b>Mixer</b>). Elle ouvre le volume général et le volume de chaque appli du PC (Discord, Deezer, jeu…), avec un bouton muet chacune.</li>
       <li>Pour <b>déplacer</b> un bouton, fais-le glisser : sur une case vide il s'y pose, sur un autre bouton ils échangent leur place, sur un onglet il part dans cette page.</li>
       <li>Touche une <b>case vide (+)</b> pour créer un bouton à cet endroit. <b>+ Page</b> crée une page.</li>
@@ -1162,9 +1227,12 @@ document.addEventListener("click", async e => {
       if (k === "media") Object.assign(draft, { kind: "media", label: "Musique", color: "music", w: 2, keys: [], toggle: false });
       else if (k === "rl") { Object.assign(draft, { kind: "rl", label: "Rocket League", color: "music", w: 2, keys: [], toggle: false }); }
       else if (k === "mixer") { delete draft.w; Object.assign(draft, { kind: "mixer", label: "Mixer", color: "mod", icon: "sliders", keys: [], toggle: false }); }
+      else if (k === "appvol") { delete draft.w; Object.assign(draft, { kind: "appvol", label: "", color: "sound", keys: [], toggle: false, dir: draft.dir || 1 }); }
       else { delete draft.kind; delete draft.w; Object.assign(draft, { label: "Nouveau", color: "sound", icon: "star", keys: ["ctrl", "shift", "f21"] }); }
       drawEditor(); return; }
     const sz = t.closest("[data-size]"); if (sz) { draft.w = +sz.dataset.size; drawEditor(); return; }
+    const aa = t.closest("[data-avapp]"); if (aa) { readDraft(); draft.app = aa.dataset.avapp; draft.appName = aa.dataset.avname.replace(/ \(fermée\)$/, ""); drawEditor(); return; }
+    const ad = t.closest("[data-avdir]"); if (ad) { readDraft(); draft.dir = +ad.dataset.avdir; drawEditor(); return; }
     const ic = t.closest("[data-icon]"); if (ic) { readDraft(); draft.icon = ic.dataset.icon; delete draft.svg; delete draft.img; delete draft.imgCredit; drawEditor(); return; }
     const lm = t.closest("[data-lmode]"); if (lm) { readDraft(); LG.mode = lm.dataset.lmode; drawEditor(); return; }
     const ph = t.closest("[data-photo]"); if (ph) { const r = IM.res && IM.res[+ph.dataset.photo]; if (r) { ph.disabled = true; useImage(r.thumb, r.credit); } return; }
@@ -1184,11 +1252,20 @@ document.addEventListener("click", async e => {
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
   if (act === "toggle") { readDraft(); draft.toggle = !draft.toggle; drawEditor(); }
+  if (act === "av-twin") { readDraft(); draft.twin = draft.twin === false; drawEditor(); return; }
+  if (act === "av-test") { readDraft(); if (!draft.app) { toast("Choisis d'abord une appli."); return; } volStep(draft); return; }
   if (act === "flip-state") { readDraft(); st.states[draft.id] = !st.states[draft.id]; save(); renderGrid(); drawEditor(); }
   else if (act === "test") { readDraft(); const r = await sendKeys(draft.keys, draft.label); toast(r.ok ? `Envoyé : ${describe(draft.keys)}` : `Échec : ${r.reason}.`); drawEditor(); }
   else if (act === "save-tile") {
-    readDraft(); const isNew = draft.isNew; delete draft.isNew;
-    if (isNew) placeTile(pageTiles(), draft, addAt); else { for (const p of st.pages) { const j = p.tiles.findIndex(x => x && x.id === draft.id); if (j >= 0) p.tiles[j] = draft; } }
+    readDraft();
+    if (draft.kind === "appvol" && !draft.app) { toast("Choisis l'appli dont tu veux régler le volume."); return; }
+    const isNew = draft.isNew; delete draft.isNew;
+    let twin = null;
+    if (draft.kind === "appvol") {
+      if (isNew && draft.twin !== false) twin = { id: uid(), kind: "appvol", app: draft.app, appName: draft.appName, dir: -draft.dir, color: draft.color, label: draft.label ? draft.label.replace(/\s*[+−-]$/, "") + (draft.dir > 0 ? " −" : " +") : "", keys: [], toggle: false };
+      delete draft.twin;
+    }
+    if (isNew) { placeTile(pageTiles(), draft, addAt); if (twin) { const tl = pageTiles(), i = tl.indexOf(draft); if (i >= 0 && !tl[i + 1]) { while (tl.length <= i) tl.push(null); tl[i + 1] = twin; } else placeTile(tl, twin, -1); } } else { for (const p of st.pages) { const j = p.tiles.findIndex(x => x && x.id === draft.id); if (j >= 0) p.tiles[j] = draft; } }
     if (!draft.toggle) delete st.states[draft.id];
     let room = "";
     if ((draft.kind === "media" || draft.kind === "rl") && draft.w > 1) {

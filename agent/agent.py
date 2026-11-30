@@ -320,6 +320,8 @@ async def handler(ws):
                 await ws.send(json.dumps({"type": "pong", "id": msg.get("id")}))
             elif msg.get("type") in ("mixer_get", "mixer_set"):
                 await mixer_message(ws, msg)
+            elif msg.get("type") == "mixer_step":
+                await mixer_step(st, ws, msg)
             elif msg.get("type") in ("rl_get", "rl_reset"):
                 if st.rl:
                     if msg["type"] == "rl_reset":
@@ -370,6 +372,30 @@ async def mixer_message(ws, msg):
         await ws.send(json.dumps(await mixer_mod.run(mixer_mod.state)))
     except Exception as e:
         await ws.send(json.dumps({"type": "mixer", "ok": False, "reason": f"{type(e).__name__}: {e}"}))
+
+
+async def mixer_step(st, ws, msg):
+    """Bouton Volume + / Volume − d'une appli : un cran de plus ou de moins, puis le nouveau volume."""
+    import mixer as mixer_mod
+    rid = msg.get("id")
+    target = str(msg.get("target", ""))[:80]
+    delta = msg.get("delta")
+    if not target or not isinstance(delta, (int, float)) or isinstance(delta, bool):
+        await ws.send(json.dumps({"type": "result", "id": rid, "ok": False, "reason": "bouton mal réglé"}))
+        return
+    why = mixer_mod.available()
+    if why:
+        await ws.send(json.dumps({"type": "result", "id": rid, "ok": False, "reason": why}))
+        return
+    try:
+        r = await mixer_mod.run(mixer_mod.step, target, delta)
+    except Exception as e:
+        r = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
+    await ws.send(json.dumps({"type": "result", "id": rid, **r}))
+    if r.get("ok"):
+        st.presses += 1
+        label = f"{r['name']} {'+' if delta > 0 else '−'}"
+        st.event("press", f"{label} → {r['vol']} %", label=label, keys=f"{r['vol']} %")
 
 
 async def broadcast(st, msg):

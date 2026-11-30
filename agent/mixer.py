@@ -125,6 +125,40 @@ def apply(target, vol=None, mute=None):
             pass
 
 
+def step(target, delta):
+    """Monte ou baisse d'un cran (delta en points, ex. +2 / -2) le volume général ou celui d'une appli.
+    Monter réactive le son s'il était coupé. Renvoie le nouveau volume."""
+    delta = max(-20, min(20, int(delta)))
+    if target == "master":
+        m = _master()
+        vol = max(0, min(100, round(m.GetMasterVolumeLevelScalar() * 100) + delta))
+        m.SetMasterVolumeLevelScalar(vol / 100, None)
+        if delta > 0 and m.GetMute():
+            m.SetMute(0, None)
+        return {"ok": True, "vol": vol, "name": "Volume général"}
+    g = _sessions().get(target)
+    if not g:
+        return {"ok": False, "reason": "appli pas ouverte sur le PC"}
+    cur = []
+    for s in g["sessions"]:
+        try:
+            cur.append(s.SimpleAudioVolume.GetMasterVolume())
+        except Exception:
+            pass
+    if not cur:
+        return {"ok": False, "reason": "volume de l'appli introuvable"}
+    vol = max(0, min(100, round(max(cur) * 100) + delta))
+    for s in g["sessions"]:
+        try:
+            v = s.SimpleAudioVolume
+            v.SetMasterVolume(vol / 100, None)
+            if delta > 0 and v.GetMute():
+                v.SetMute(0, None)
+        except Exception:
+            pass
+    return {"ok": True, "vol": vol, "name": g["name"]}
+
+
 async def run(fn, *args):
     import asyncio
     return await asyncio.get_running_loop().run_in_executor(pool(), fn, *args)
