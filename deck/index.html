@@ -97,6 +97,9 @@ button{cursor:pointer}
 .tile.media.w3 .mctl button{width:clamp(40px,4.4vw,58px);height:clamp(40px,4.4vw,58px)}
 .tile.mixertile .keys{opacity:1}
 .tile.voltile .keys{opacity:1;font-variant-numeric:tabular-nums}
+.keydup{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--fg,#fff);line-height:1.4}
+.keydup span{flex:1 1 260px;min-width:0}
+.keyok{color:var(--ok);margin-top:8px}
 .sheet.mixer{width:min(900px,100%);padding:20px 22px 24px}
 .mxhead{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .mxhead h2{display:flex;align-items:center;gap:10px;margin:0}.mxhead h2 svg{width:26px;height:26px;color:var(--mod);filter:drop-shadow(0 0 6px var(--mod))}
@@ -364,6 +367,26 @@ const PLUS = P('<path d="M12 5v14M5 12h14"/>');
 const COLORS = { voice: "var(--voice)", mod: "var(--mod)", sound: "var(--sound)", clip: "var(--clip)", music: "var(--music)", pink: "var(--pink)", lime: "var(--lime)", plain: "var(--plain)" };
 const MEDIA = { media_play_pause: "Lecture / pause", media_next: "Morceau suivant", media_prev: "Morceau précédent", volume_up: "Volume +", volume_down: "Volume −", volume_mute: "Couper le son du PC" };
 const KEYNAME = { ctrl: "Ctrl", alt: "Alt", shift: "Maj", win: "Win" };
+/* ---- raccourcis déjà pris : chaque bouton doit avoir sa propre combinaison ---- */
+const comboOf = keys => (keys || []).length && !(keys.length === 1 && MEDIA[keys[0]]) ? ["ctrl", "alt", "shift", "win"].filter(m => keys.includes(m)).concat(keys.filter(k => !KEYNAME[k]).sort()).join("+") : "";
+function keyOwners(keys, exceptId) {  // les autres boutons qui envoient déjà exactement ce raccourci
+  const c = comboOf(keys), out = []; if (!c) return out;
+  st.pages.forEach(p => p.tiles.forEach(t => { if (t && !t.kind && t.id !== exceptId && comboOf(t.keys) === c) out.push({ t, page: p.name }); }));
+  return out;
+}
+function freeKeys(exceptId, like) {
+  // 1er raccourci libre ; F13 à F24 n'existent pas sur un vrai clavier, donc aucune autre appli ne les utilise
+  const used = new Set(); st.pages.forEach(p => p.tiles.forEach(t => { if (t && !t.kind && t.id !== exceptId) used.add(comboOf(t.keys)); }));
+  const mods = [like && like.length ? like : ["ctrl", "shift"], ["ctrl", "shift"], ["ctrl", "alt", "shift"], ["alt", "shift"], ["ctrl", "alt"]];
+  for (const m of mods) for (let i = 13; i <= 24; i++) { const k = [...m, "f" + i]; if (!used.has(comboOf(k))) return k; }
+  for (const m of mods) for (const x of "abcdefghijklmnopqrstuvwxyz0123456789") { const k = [...m, "ctrl", "alt", "shift"].filter((v, j, a) => a.indexOf(v) === j).concat(x); if (!used.has(comboOf(k))) return k; }
+  return ["ctrl", "shift", "f21"];
+}
+function dupPairs() {  // boutons qui partagent déjà un raccourci
+  const seen = new Map(), dups = [];
+  st.pages.forEach(p => p.tiles.forEach(t => { if (!t || t.kind) return; const c = comboOf(t.keys); if (!c) return; if (seen.has(c)) dups.push([seen.get(c), t]); else seen.set(c, t); }));
+  return dups;
+}
 const describe = k => k.map(x => KEYNAME[x] || MEDIA[x] || x.toUpperCase()).join(" + ");
 
 /* ---------------- boutons par défaut ---------------- */
@@ -966,7 +989,7 @@ const KEYS = [...Array.from({ length: 24 }, (_, i) => "f" + (i + 1)), ..."abcdef
 let addAt = -1;
 function openEditor(t, slot) {
   addAt = t ? -1 : (slot == null ? -1 : slot);
-  draft = t ? JSON.parse(JSON.stringify(t)) : { id: uid(), label: "Nouveau", icon: "star", color: "sound", keys: ["ctrl", "shift", "f21"], toggle: false, onLabel: "Actif", onColor: "clip", isNew: true };
+  draft = t ? JSON.parse(JSON.stringify(t)) : { id: uid(), label: "Nouveau", icon: "star", color: "sound", keys: freeKeys(null), toggle: false, onLabel: "Actif", onColor: "clip", isNew: true };
   drawEditor();
 }
 function drawEditor(confirmDel) {
@@ -1032,6 +1055,8 @@ function drawEditor(confirmDel) {
       : `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="chips">${["ctrl", "alt", "shift"].map(m => `<button class="chip" data-mod="${m}" aria-pressed="${mods.includes(m)}">${KEYNAME[m]}</button>`).join("")}</div>
         <label class="field" style="flex:0 1 160px"><span>Touche</span><select id="eKey">${KEYS.map(k => `<option value="${k}" ${k === main ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}</select></label></div>`}
     <div class="preview">${esc(describe(d.keys))}</div>
+    ${(() => { const own = keyOwners(d.keys, d.id); if (!own.length) return media ? "" : `<p class="hint-s keyok">Raccourci libre : aucun autre bouton ne l'utilise.</p>`;
+      return `<div class="keydup"><span>Déjà utilisé par ${own.map(o => `« ${esc(o.t.label)} »${st.pages.length > 1 ? ` (page ${esc(o.page)})` : ""}`).join(", ")} : les deux feraient la même chose sur le PC.</span><button class="btn primary" data-act="free-keys">Prendre un raccourci libre</button></div>`; })()}
     <div class="toggle-row" style="margin-top:16px"><div>Bouton à état<small>Pour couper/réactiver : le bouton reste allumé tant que c'est actif.</small></div><button class="switch" role="switch" data-act="toggle" aria-checked="${!!d.toggle}" aria-label="Bouton à état"></button></div>
     ${d.toggle ? `<label class="field"><span>Texte quand c'est actif</span><input id="eOn" maxlength="14" value="${esc(d.onLabel || "")}"></label>` : ""}
     ${d.toggle && !d.isNew ? `<div class="toggle-row"><div>Affichage actuel : ${st.states[d.id] ? esc(d.onLabel || "Actif") : "inactif"}<small>À corriger si le bouton ne correspond plus à la réalité. Rien n'est envoyé au PC.</small></div><button class="btn" data-act="flip-state">${st.states[d.id] ? "Afficher inactif" : "Afficher actif"}</button></div>` : ""}
@@ -1136,6 +1161,7 @@ function readDraft() {
   const k = $("#eKey"); if (k) { const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = [...mods, k.value]; }
 }
 function pageTiles() { return st.pages[st.page].tiles; }
+document.addEventListener("change", e => { if (e.target.id === "eKey" && draft) { readDraft(); drawEditor(); } });
 document.addEventListener("submit", e => {
   if (e.target.id === "logoForm") { e.preventDefault(); (LG.mode === "images" ? searchImages : searchLogos)($("#logoQ").value); }
   if (e.target.id === "linkForm") { e.preventDefault(); const u = $("#linkQ").value.trim(); if (/^https?:\/\//i.test(u)) useImage(u, ""); else toast("Colle une adresse qui commence par https://"); }
@@ -1218,7 +1244,9 @@ document.addEventListener("click", async e => {
   const pg = t.closest("[data-page]");
   if (pg) { const n = +pg.dataset.page; if (!editing && !SW.busy && n !== st.page && Math.abs(n - st.page) === 1) { SW.dx = 0; SW.measure(); slideTo(n); } else { st.page = n; save(); render(); } return; }
   const nat = t.closest("[data-native]"); if (nat) { call(nat.dataset.native); return; }
-  if (t.closest("#editBtn")) { editing = !editing; render(); if (editing) toast("Touche un bouton pour le modifier, fais-le glisser pour le déplacer.", 3200); return; }
+  if (t.closest("#editBtn")) { editing = !editing; render();
+    if (editing) { const d = dupPairs(); toast(d.length ? `Raccourci en double : ${d.slice(0, 2).map(([x, y]) => `« ${x.label} » et « ${y.label} »`).join(", ")}${d.length > 2 ? "…" : ""}. Touche l'un des deux pour lui donner un raccourci libre.` : "Touche un bouton pour le modifier, fais-le glisser pour le déplacer.", d.length ? 6000 : 3200); }
+    return; }
   if (t.closest("#setBtn")) { openSettings(); return; }
   if (t.closest("#mixBtn")) { openMixer(); return; }
   if (draft && $("#sheetRoot").innerHTML) {
@@ -1229,7 +1257,7 @@ document.addEventListener("click", async e => {
       else if (k === "rl") { Object.assign(draft, { kind: "rl", label: "Rocket League", color: "music", w: 2, keys: [], toggle: false }); }
       else if (k === "mixer") { delete draft.w; Object.assign(draft, { kind: "mixer", label: "Mixer", color: "mod", icon: "sliders", keys: [], toggle: false }); }
       else if (k === "appvol") { delete draft.w; Object.assign(draft, { kind: "appvol", label: "", color: "sound", keys: [], toggle: false, dir: draft.dir || 1 }); }
-      else { delete draft.kind; delete draft.w; Object.assign(draft, { label: "Nouveau", color: "sound", icon: "star", keys: ["ctrl", "shift", "f21"] }); }
+      else { delete draft.kind; delete draft.w; Object.assign(draft, { label: "Nouveau", color: "sound", icon: "star", keys: freeKeys(draft.id) }); }
       drawEditor(); return; }
     const sz = t.closest("[data-size]"); if (sz) { draft.w = +sz.dataset.size; drawEditor(); return; }
     const aa = t.closest("[data-avapp]"); if (aa) { readDraft(); draft.app = aa.dataset.avapp; draft.appName = aa.dataset.avname.replace(/ \(fermée\)$/, ""); drawEditor(); return; }
@@ -1239,7 +1267,7 @@ document.addEventListener("click", async e => {
     const ph = t.closest("[data-photo]"); if (ph) { const r = IM.res && IM.res[+ph.dataset.photo]; if (r) { ph.disabled = true; useImage(r.thumb, r.credit); } return; }
     const lg = t.closest("[data-logo]"); if (lg) { pickLogo(lg.dataset.logo); return; }
     const lq = t.closest("[data-logoq]"); if (lq) { const inp = $("#logoQ"); if (inp) inp.value = lq.dataset.logoq; searchLogos(lq.dataset.logoq); return; }
-    const kd = t.closest("[data-kind]"); if (kd) { readDraft(); draft.keys = kd.dataset.kind === "media" ? ["media_play_pause"] : ["ctrl", "shift", "f21"]; drawEditor(); return; }
+    const kd = t.closest("[data-kind]"); if (kd) { readDraft(); draft.keys = kd.dataset.kind === "media" ? ["media_play_pause"] : freeKeys(draft.id); drawEditor(); return; }
     const md = t.closest("[data-media]"); if (md) { readDraft(); draft.keys = [md.dataset.media]; drawEditor(); return; }
     const mo = t.closest("[data-mod]"); if (mo) { readDraft(); const m = mo.dataset.mod; const mods = new Set(draft.keys.filter(x => KEYNAME[x])); mods.has(m) ? mods.delete(m) : mods.add(m); const main = draft.keys.find(x => !KEYNAME[x]); draft.keys = ["ctrl", "alt", "shift"].filter(x => mods.has(x)).concat(main); drawEditor(); return; }
   }
@@ -1253,6 +1281,7 @@ document.addEventListener("click", async e => {
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
   if (act === "toggle") { readDraft(); draft.toggle = !draft.toggle; drawEditor(); }
+  if (act === "free-keys") { readDraft(); const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = freeKeys(draft.id, mods); drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
   if (act === "av-twin") { readDraft(); draft.twin = draft.twin === false; drawEditor(); return; }
   if (act === "av-test") { readDraft(); if (!draft.app) { toast("Choisis d'abord une appli."); return; } volStep(draft); return; }
   if (act === "flip-state") { readDraft(); st.states[draft.id] = !st.states[draft.id]; save(); renderGrid(); drawEditor(); }
@@ -1260,6 +1289,10 @@ document.addEventListener("click", async e => {
   else if (act === "save-tile") {
     readDraft();
     if (draft.kind === "appvol" && !draft.app) { toast("Choisis l'appli dont tu veux régler le volume."); return; }
+    if (!draft.kind && keyOwners(draft.keys, draft.id).length && !a.dataset.force) {
+      drawEditor(); const f = $("#sheetRoot .foot"); if (f) f.insertAdjacentHTML("beforebegin", `<div class="confirm"><span>Ce raccourci est déjà pris : enregistrer quand même ?</span><button class="btn" data-act="free-keys">Raccourci libre</button><button class="btn danger solid" data-act="save-tile" data-force="1">Garder quand même</button></div>`);
+      const k = $("#sheetRoot .keydup"); if (k) k.scrollIntoView({ block: "center" }); return;
+    }
     const isNew = draft.isNew; delete draft.isNew;
     let twin = null;
     if (draft.kind === "appvol") {
