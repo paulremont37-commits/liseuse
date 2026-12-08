@@ -99,7 +99,11 @@ button{cursor:pointer}
 .tile.voltile .keys{opacity:1;font-variant-numeric:tabular-nums}
 .keydup{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--fg,#fff);line-height:1.4}
 .keydup span{flex:1 1 260px;min-width:0}
-.keyok{color:var(--ok);margin-top:8px}
+.keyauto{display:flex;align-items:center;gap:14px;margin-top:10px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:var(--panel)}
+.keyauto div{flex:1;min-width:0}.keyauto small{display:block;color:var(--muted);font-size:13px}
+.keyauto b{display:block;font-size:22px;margin-top:2px;font-variant-numeric:tabular-nums}
+.keyman{margin-top:10px}.keyman summary{cursor:pointer;color:var(--muted);padding:6px 0;font-size:14px}
+.keyman[open] summary{margin-bottom:6px}
 .grid.editing .tile.clash{outline:2px dashed var(--bad);outline-offset:-6px}
 .grid.editing .tile.clash::after{content:"Raccourci en conflit";position:absolute;top:8px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:700;color:var(--bad);white-space:nowrap}
 .sheet.mixer{width:min(900px,100%);padding:20px 22px 24px}
@@ -1072,10 +1076,12 @@ function drawEditor(confirmDel) {
     </div>
     <h3>Action</h3><div class="chips"><button class="chip" data-kind="hotkey" aria-pressed="${!media}">Raccourci clavier</button><button class="chip" data-kind="media" aria-pressed="${!!media}">Musique et volume</button></div>
     ${media ? `<div class="chips" style="margin-top:10px">${Object.entries(MEDIA).map(([k, v]) => `<button class="chip" data-media="${k}" aria-pressed="${d.keys[0] === k}">${v}</button>`).join("")}</div>`
-      : `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="chips">${["ctrl", "alt", "shift"].map(m => `<button class="chip" data-mod="${m}" aria-pressed="${mods.includes(m)}">${KEYNAME[m]}</button>`).join("")}</div>
-        <label class="field" style="flex:0 1 160px"><span>Touche</span><select id="eKey">${KEYS.map(k => `<option value="${k}" ${k === main ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}</select></label></div>`}
-    <div class="preview">${esc(describe(d.keys))}</div>
-    ${(() => { const own = keyOwners(d.keys, d.id); if (!own.length) return media ? "" : `<p class="hint-s keyok">Raccourci libre : aucun autre bouton ne l'utilise.</p>`;
+      : `<div class="keyauto"><div><small>Raccourci${d.manual ? "" : " · choisi automatiquement"}</small><b>${esc(describe(d.keys))}</b></div><button class="btn primary" data-act="test">Tester</button></div>
+        <p class="hint-s">Dans Discord, Streamlabs ou ta soundboard : clique dans le champ du raccourci de l'action voulue, puis appuie sur <b>Tester</b> ici. L'appli l'enregistre toute seule.</p>
+        <details class="keyman"${d.manual ? " open" : ""}><summary>Choisir le raccourci moi-même</summary><div class="row" style="margin-top:10px;align-items:flex-end"><div class="chips">${["ctrl", "alt", "shift"].map(m => `<button class="chip" data-mod="${m}" aria-pressed="${mods.includes(m)}">${KEYNAME[m]}</button>`).join("")}</div>
+        <label class="field" style="flex:0 1 160px"><span>Touche</span><select id="eKey">${KEYS.map(k => `<option value="${k}" ${k === main ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}</select></label></div></details>`}
+    ${media ? `<div class="preview">${esc(describe(d.keys))}</div>` : ""}
+    ${(() => { const own = keyOwners(d.keys, d.id); if (!own.length) return "";
       const same = own.filter(o => o.how === "same"), inside = own.filter(o => o.how === "inside"), nm = o => `« ${esc(o.t.label)} »${st.pages.length > 1 ? ` (page ${esc(o.page)})` : ""}`;
       return `<div class="keydup"><span>${same.length ? `Déjà utilisé par ${same.map(nm).join(", ")} : les deux feraient la même chose sur le PC.` : ""}${same.length && inside.length ? " " : ""}${inside.length ? `Se mélange avec ${inside.map(nm).join(", ")} (${inside.map(o => esc(describe(o.t.keys))).join(", ")}) : même touche, et Discord ou Streamlabs déclencheraient les deux à la fois.` : ""}</span><button class="btn primary" data-act="free-keys">Prendre un raccourci libre</button></div>`; })()}
     <div class="toggle-row" style="margin-top:16px"><div>Bouton à état<small>Pour couper/réactiver : le bouton reste allumé tant que c'est actif.</small></div><button class="switch" role="switch" data-act="toggle" aria-checked="${!!d.toggle}" aria-label="Bouton à état"></button></div>
@@ -1182,7 +1188,7 @@ function readDraft() {
   const k = $("#eKey"); if (k) { const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = [...mods, k.value]; }
 }
 function pageTiles() { return st.pages[st.page].tiles; }
-document.addEventListener("change", e => { if (e.target.id === "eKey" && draft) { readDraft(); drawEditor(); } });
+document.addEventListener("change", e => { if (e.target.id === "eKey" && draft) { readDraft(); draft.manual = true; drawEditor(); } });
 document.addEventListener("submit", e => {
   if (e.target.id === "logoForm") { e.preventDefault(); (LG.mode === "images" ? searchImages : searchLogos)($("#logoQ").value); }
   if (e.target.id === "linkForm") { e.preventDefault(); const u = $("#linkQ").value.trim(); if (/^https?:\/\//i.test(u)) useImage(u, ""); else toast("Colle une adresse qui commence par https://"); }
@@ -1290,7 +1296,7 @@ document.addEventListener("click", async e => {
     const lq = t.closest("[data-logoq]"); if (lq) { const inp = $("#logoQ"); if (inp) inp.value = lq.dataset.logoq; searchLogos(lq.dataset.logoq); return; }
     const kd = t.closest("[data-kind]"); if (kd) { readDraft(); draft.keys = kd.dataset.kind === "media" ? ["media_play_pause"] : freeKeys(draft.id); drawEditor(); return; }
     const md = t.closest("[data-media]"); if (md) { readDraft(); draft.keys = [md.dataset.media]; drawEditor(); return; }
-    const mo = t.closest("[data-mod]"); if (mo) { readDraft(); const m = mo.dataset.mod; const mods = new Set(draft.keys.filter(x => KEYNAME[x])); mods.has(m) ? mods.delete(m) : mods.add(m); const main = draft.keys.find(x => !KEYNAME[x]); draft.keys = ["ctrl", "alt", "shift"].filter(x => mods.has(x)).concat(main); drawEditor(); return; }
+    const mo = t.closest("[data-mod]"); if (mo) { readDraft(); const m = mo.dataset.mod; const mods = new Set(draft.keys.filter(x => KEYNAME[x])); mods.has(m) ? mods.delete(m) : mods.add(m); const main = draft.keys.find(x => !KEYNAME[x]); draft.manual = true; draft.keys = ["ctrl", "alt", "shift"].filter(x => mods.has(x)).concat(main); drawEditor(); return; }
   }
   const sl = t.closest("[data-sleep]"); if (sl) { st.sleep = +sl.dataset.sleep; save(); armSleep(); openSettings(); return; }
   const co = t.closest("[data-cols]"); if (co) { st.cols = +co.dataset.cols; save(); renderGrid(); openSettings(); return; }
@@ -1302,7 +1308,7 @@ document.addEventListener("click", async e => {
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
   if (act === "toggle") { readDraft(); draft.toggle = !draft.toggle; drawEditor(); }
-  if (act === "free-keys") { readDraft(); const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = freeKeys(draft.id, mods); drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
+  if (act === "free-keys") { readDraft(); const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = freeKeys(draft.id, mods); delete draft.manual; drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
   if (act === "av-twin") { readDraft(); draft.twin = draft.twin === false; drawEditor(); return; }
   if (act === "av-test") { readDraft(); if (!draft.app) { toast("Choisis d'abord une appli."); return; } volStep(draft); return; }
   if (act === "flip-state") { readDraft(); st.states[draft.id] = !st.states[draft.id]; save(); renderGrid(); drawEditor(); }
@@ -1314,7 +1320,7 @@ document.addEventListener("click", async e => {
       drawEditor(); const f = $("#sheetRoot .foot"); if (f) f.insertAdjacentHTML("beforebegin", `<div class="confirm"><span>Ce raccourci est déjà pris : enregistrer quand même ?</span><button class="btn" data-act="free-keys">Raccourci libre</button><button class="btn danger solid" data-act="save-tile" data-force="1">Garder quand même</button></div>`);
       const k = $("#sheetRoot .keydup"); if (k) k.scrollIntoView({ block: "center" }); return;
     }
-    const isNew = draft.isNew; delete draft.isNew;
+    const isNew = draft.isNew; delete draft.isNew; delete draft.manual;
     let twin = null;
     if (draft.kind === "appvol") {
       if (isNew && draft.twin !== false) twin = { id: uid(), kind: "appvol", app: draft.app, appName: draft.appName, dir: -draft.dir, color: draft.color, label: draft.label ? draft.label.replace(/\s*[+−-]$/, "") + (draft.dir > 0 ? " −" : " +") : "", keys: [], toggle: false };
