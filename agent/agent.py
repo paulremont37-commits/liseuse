@@ -101,16 +101,28 @@ if not DRYRUN:
         scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
         return INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0))
 
-    def send_keys(keys):
-        vks = [VK[k] for k in keys]
-        seq = [_key(v, False) for v in vks] + [_key(v, True) for v in reversed(vks)]
+    def _send(seq):
         arr = (INPUT * len(seq))(*seq)
         sent = user32.SendInput(len(seq), arr, ctypes.sizeof(INPUT))
         if sent != len(seq):
             raise OSError(ctypes.get_last_error())
+
+    def keys_down(keys):
+        _send([_key(VK[k], False) for k in keys])
+
+    def keys_up(keys):
+        _send([_key(VK[k], True) for k in reversed(keys)])
 else:
-    def send_keys(keys):
+    def keys_down(keys):
         pass
+
+    def keys_up(keys):
+        pass
+
+# Les touches restent enfoncées un court instant : Streamlabs et OBS ne lisent le clavier que toutes les
+# ~25 ms, un appui instantané (enfoncé + relâché d'un coup) passait souvent inaperçu.
+HOLD = 0.08
+KEY_LOCK = None
 
 # --------------------------------------------------------------------------- réglages
 
@@ -337,15 +349,7 @@ async def handler(ws):
                 if not keys:
                     await ws.send(json.dumps({"type": "result", "id": msg.get("id"), "ok": False, "reason": "touche inconnue"}))
                     continue
-                try:
-                    send_keys(keys)
-                    # Réponse d'abord, journal ensuite : l'affichage ne retarde jamais rien
-                    await ws.send(json.dumps({"type": "result", "id": msg.get("id"), "ok": True}))
-                    st.presses += 1
-                    st.event("press", f"{label or 'Bouton'} → {describe(keys)}", label=label or "Bouton", keys=describe(keys))
-                except OSError as e:
-                    st.event("warn", f"Windows a refusé {describe(keys)} ({e})")
-                    await ws.send(json.dumps({"type": "result", "id": msg.get("id"), "ok": False, "reason": "envoi refusé par Windows"}))
+                asyncio.get_running_loop().create_task(do_press(st, ws, msg.get("id"), keys, label))
     except websockets.ConnectionClosed:
         pass
     finally:
@@ -373,6 +377,37 @@ async def mixer_message(ws, msg):
         await ws.send(json.dumps(await mixer_mod.run(mixer_mod.state)))
     except Exception as e:
         await ws.send(json.dumps({"type": "mixer", "ok": False, "reason": f"{type(e).__name__}: {e}"}))
+
+
+async def do_press(st, ws, rid, keys, label):
+    """Un raccourci à la fois (deux boutons ne se mélangent pas) ; la tablette a sa réponse dès que les
+    touches sont enfoncées, le relâchement suit HOLD s plus tard."""
+    global KEY_LOCK
+    if KEY_LOCK is None:
+        KEY_LOCK = asyncio.Lock()
+    async with KEY_LOCK:
+        try:
+            keys_down(keys)
+        except OSError as e:
+            st.event("warn", f"Windows a refusé {describe(keys)} ({e})")
+            try:
+                await ws.send(json.dumps({"type": "result", "id": rid, "ok": False, "reason": "envoi refusé par Windows"}))
+            except websockets.ConnectionClosed:
+                pass
+            return
+        try:
+            try:
+                await ws.send(json.dumps({"type": "result", "id": rid, "ok": True}))
+            except websockets.ConnectionClosed:
+                pass
+            await asyncio.sleep(HOLD)
+        finally:
+            try:
+                keys_up(keys)
+            except OSError:
+                pass
+    st.presses += 1
+    st.event("press", f"{label or 'Bouton'} → {describe(keys)}", label=label or "Bouton", keys=describe(keys))
 
 
 async def mixer_step(st, ws, msg):
