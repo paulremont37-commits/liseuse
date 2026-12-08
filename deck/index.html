@@ -390,16 +390,14 @@ function clash(a, b) {
 }
 function hotTiles(exceptId) { const out = []; st.pages.forEach(p => p.tiles.forEach(t => { if (t && !t.kind && t.id !== exceptId && isHot(t.keys)) out.push({ t, page: p.name }); })); return out; }
 function keyOwners(keys, exceptId) { return hotTiles(exceptId).filter(o => (o.how = clash(keys, o.t.keys))); }
-function freeKeys(exceptId, like) {
-  // Deux modificateurs exactement : Ctrl+Maj, Ctrl+Alt et Alt+Maj ne se contiennent jamais l'un l'autre.
-  // F13 à F24 n'existent pas sur un vrai clavier, donc aucune autre appli ne s'en sert.
-  const used = hotTiles(exceptId).map(o => o.t.keys);
-  const pairs = [["ctrl", "shift"], ["ctrl", "alt"], ["alt", "shift"]];
-  const pref = like && like.length === 2 && pairs.find(p => p.every(m => like.includes(m)));
-  const order = pref ? [pref, ...pairs.filter(p => p !== pref)] : pairs;
-  for (const m of order) for (let i = 13; i <= 24; i++) { const k = [...m, "f" + i]; if (!used.some(u => clash(k, u))) return k; }
-  for (const x of "abcdefghijklmnopqrstuvwxyz") { const k = ["ctrl", "alt", "shift", x]; if (!used.some(u => clash(k, u))) return k; }
-  return ["ctrl", "shift", "f21"];
+function freeKeys(exceptId, skip) {
+  // Ctrl + Alt + Maj + une touche normale (F1 à F12, puis chiffres, puis lettres) : toutes les applis les gèrent
+  // bien (F13 à F24 sont mal lus par Streamlabs, OBS et certaines soundboards), et comme ils ont tous les mêmes
+  // modificateurs, deux raccourcis différents ne peuvent jamais se contenir l'un l'autre.
+  const used = hotTiles(exceptId).map(o => o.t.keys), not = skip ? comboOf(skip) : "";
+  const mains = [...Array.from({ length: 12 }, (_, i) => "f" + (i + 1)), ..."1234567890abcdefghijklmnopqrstuvwxyz".split("")];
+  for (const x of mains) { const k = ["ctrl", "alt", "shift", x]; if (comboOf(k) !== not && !used.some(u => clash(k, u))) return k; }
+  return ["ctrl", "alt", "shift", "f12"];
 }
 function dupPairs() {  // boutons dont les raccourcis se gênent déjà
   const all = hotTiles(null), dups = [];
@@ -1076,7 +1074,7 @@ function drawEditor(confirmDel) {
     </div>
     <h3>Action</h3><div class="chips"><button class="chip" data-kind="hotkey" aria-pressed="${!media}">Raccourci clavier</button><button class="chip" data-kind="media" aria-pressed="${!!media}">Musique et volume</button></div>
     ${media ? `<div class="chips" style="margin-top:10px">${Object.entries(MEDIA).map(([k, v]) => `<button class="chip" data-media="${k}" aria-pressed="${d.keys[0] === k}">${v}</button>`).join("")}</div>`
-      : `<div class="keyauto"><div><small>Raccourci${d.manual ? "" : " · choisi automatiquement"}</small><b>${esc(describe(d.keys))}</b></div><button class="btn primary" data-act="test">Tester</button></div>
+      : `<div class="keyauto"><div><small>Raccourci${d.manual ? "" : " · choisi automatiquement"}</small><b>${esc(describe(d.keys))}</b></div><button class="btn" data-act="free-keys">Autre raccourci</button><button class="btn primary" data-act="test">Tester</button></div>
         <p class="hint-s">Dans Discord, Streamlabs ou ta soundboard : clique dans le champ du raccourci de l'action voulue, puis appuie sur <b>Tester</b> ici. L'appli l'enregistre toute seule.</p>
         <details class="keyman"${d.manual ? " open" : ""}><summary>Choisir le raccourci moi-même</summary><div class="row" style="margin-top:10px;align-items:flex-end"><div class="chips">${["ctrl", "alt", "shift"].map(m => `<button class="chip" data-mod="${m}" aria-pressed="${mods.includes(m)}">${KEYNAME[m]}</button>`).join("")}</div>
         <label class="field" style="flex:0 1 160px"><span>Touche</span><select id="eKey">${KEYS.map(k => `<option value="${k}" ${k === main ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}</select></label></div></details>`}
@@ -1308,7 +1306,7 @@ document.addEventListener("click", async e => {
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
   if (act === "toggle") { readDraft(); draft.toggle = !draft.toggle; drawEditor(); }
-  if (act === "free-keys") { readDraft(); const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = freeKeys(draft.id, mods); delete draft.manual; drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
+  if (act === "free-keys") { readDraft(); draft.keys = freeKeys(draft.id, draft.keys); delete draft.manual; drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
   if (act === "av-twin") { readDraft(); draft.twin = draft.twin === false; drawEditor(); return; }
   if (act === "av-test") { readDraft(); if (!draft.app) { toast("Choisis d'abord une appli."); return; } volStep(draft); return; }
   if (act === "flip-state") { readDraft(); st.states[draft.id] = !st.states[draft.id]; save(); renderGrid(); drawEditor(); }

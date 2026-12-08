@@ -45,6 +45,10 @@ VK.update({
     "media_play_pause": 0xB3, "media_next": 0xB0, "media_prev": 0xB1, "media_stop": 0xB2,
     "volume_up": 0xAF, "volume_down": 0xAE, "volume_mute": 0xAD,
 })
+# Codes « scan » de F13 à F24 donnés à la main : Windows renvoie souvent 0 pour ces touches absentes du clavier,
+# et les applis qui lisent ce code (soundboards, Streamlabs…) confondaient alors F13, F14… F24 entre elles.
+SCAN = {0x7C + i: 0x64 + i for i in range(11)}   # F13 (0x7C) … F23 (0x86) → 0x64 … 0x6E
+SCAN[0x87] = 0x76                                 # F24
 EXTENDED = {0xB3, 0xB0, 0xB1, 0xB2, 0xAF, 0xAE, 0xAD, 0x5B}
 KEY_NAMES = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Maj", "win": "Win",
              "media_play_pause": "Lecture/Pause", "media_next": "Suivant", "media_prev": "Précédent",
@@ -98,7 +102,7 @@ if not DRYRUN:
 
     def _key(vk, up):
         flags = (KEYEVENTF_KEYUP if up else 0) | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED else 0)
-        scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
+        scan = SCAN.get(vk) or user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
         return INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0))
 
     def _send(seq):
