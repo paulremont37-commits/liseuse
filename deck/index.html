@@ -107,6 +107,7 @@ button{cursor:pointer}
 .vmgrid .tile{height:clamp(110px,17vh,170px)}
 .tile .vmpic{width:clamp(40px,42%,84px);aspect-ratio:1;object-fit:contain;border-radius:14px;flex:none}
 .tile.off{opacity:.38}
+.vmpick{border:1px solid var(--line);border-radius:16px;padding:10px 14px}
 .vmempty{color:var(--muted);text-align:center;margin:auto;max-width:520px;line-height:1.5}
 #autoBtn[aria-pressed="true"]{color:var(--muted);opacity:.7}
 .ap-page{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:10px}
@@ -834,6 +835,14 @@ const VMI = {
 };
 const VMT = { vc: "Voice changer", hear: "M'entendre", mute: "Micro" };
 const vmOn = () => VM.s && VM.s.state === "on";
+// Soundboards affichées : celles cochées par l'utilisateur ; par défaut seulement les siennes (créées dans Voicemod),
+// pas celles fournies par Voicemod. Si Voicemod ne dit pas lesquelles sont perso, on montre tout.
+function vmBoards() {
+  const all = ((VM.s && VM.s.boards) || []).filter(b => b.sounds.length);
+  if (Array.isArray(st.vmBoards)) return all.filter(b => st.vmBoards.includes(b.id));
+  const mine = all.filter(b => b.custom === true);
+  return mine.length || all.some(b => b.custom === false) ? mine : all;
+}
 const vmSound = id => { for (const b of (VM.s && VM.s.boards) || []) for (const x of b.sounds) if (x.id === id) return x; return null; };
 function vmTileHTML(t) {
   const c = COLORS[t.color] || COLORS.voice, f = (VM.s && VM.s.flags) || {};
@@ -895,16 +904,17 @@ function openFolder() {
 function closeFolder() { VM.open = false; $("#vmFolder").hidden = true; $("#grid").hidden = false; renderGrid(); }
 function drawFolder() {
   const f = $("#vmFolder"); if (!f) return;
-  const boards = ((VM.s && VM.s.boards) || []).filter(b => b.sounds.length);
+  const boards = vmBoards();
   if (!VM.board || !boards.some(b => b.id === VM.board)) VM.board = (boards.find(b => b.enabled) || boards[0] || {}).id || null;
   const b = boards.find(x => x.id === VM.board);
   const cols = Math.max(2, Math.min(innerWidth < 640 ? 3 : 8, st.cols));
   const scroll = f.querySelector(".vmgrid") ? f.querySelector(".vmgrid").scrollTop : 0;
   f.innerHTML = `<div class="vmhead"><button class="btn" data-vm="back">${VMI.back} Retour</button>
       <div class="chips">${boards.map(x => `<button class="chip" data-vmboard="${esc(x.id)}" aria-pressed="${x.id === VM.board}">${esc(x.name)}${x.enabled ? "" : " (PRO)"}</button>`).join("")}</div>
-      <button class="btn danger solid" data-vm="stop">${VMI.stop} Stop</button></div>
+      <button class="btn" data-vm="pick">Choisir</button><button class="btn danger solid" data-vm="stop">${VMI.stop} Stop</button></div>
+    ${VM.picking ? `<div class="vmpick"><p class="hint-s">Soundboards à afficher ici et dans le choix d'un son :</p><div class="chips">${((VM.s && VM.s.boards) || []).filter(x => x.sounds.length).map(x => `<button class="chip" data-vmshow="${esc(x.id)}" aria-pressed="${boards.some(y => y.id === x.id)}">${esc(x.name)}${x.custom ? " · à toi" : ""}</button>`).join("")}</div></div>` : ""}
     ${!vmOn() ? `<p class="vmempty">${!VM.s || VM.s.state === "nokey" ? "Voicemod n'est pas encore branché : demande ta clé gratuite à Voicemod et colle-la dans la fenêtre de Stream Deck PC (carte Voicemod)." : VM.s.state === "refused" ? "Voicemod a refusé la clé : vérifie-la dans Stream Deck PC." : "Ouvre Voicemod sur le PC : tes sons apparaîtront ici."}</p>`
-      : !b ? `<p class="vmempty">Aucun son dans Voicemod pour l'instant.</p>`
+      : !b ? `<p class="vmempty">${((VM.s && VM.s.boards) || []).some(x => x.sounds.length) ? "Aucune soundboard choisie : touche « Choisir » pour en afficher." : "Aucun son dans Voicemod pour l'instant."}</p>`
       : `<div class="vmgrid" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${b.sounds.map(x => `<button class="tile${x.enabled && b.enabled ? "" : " off"}" data-vmplay="${esc(x.id)}" data-vmimg="${esc(x.id)}" style="--c:${COLORS.voice}">${VM.img[x.id] ? `<img class="vmpic" src="${VM.img[x.id]}" alt="">` : VMI.sound}<span class="lbl">${esc(x.name)}</span></button>`).join("")}</div>`}`;
   const g = f.querySelector(".vmgrid"); if (g) g.scrollTop = scroll;
   vmWantImages();
@@ -912,6 +922,11 @@ function drawFolder() {
 $("#vmFolder").addEventListener("click", e => {
   const t = e.target;
   if (t.closest('[data-vm="back"]')) { closeFolder(); return; }
+  if (t.closest('[data-vm="pick"]')) { VM.picking = !VM.picking; drawFolder(); return; }
+  const sh = t.closest("[data-vmshow]"); if (sh) {
+    const ids = vmBoards().map(x => x.id), id = sh.dataset.vmshow;
+    st.vmBoards = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]; save(); drawFolder(); return;
+  }
   if (t.closest('[data-vm="stop"]')) { vmAct({ type: "vm_stop" }, "Stop tous les sons"); return; }
   const bd = t.closest("[data-vmboard]"); if (bd) { VM.board = bd.dataset.vmboard; const g = $("#vmFolder .vmgrid"); if (g) g.scrollTop = 0; drawFolder(); return; }
   const pl = t.closest("[data-vmplay]"); if (pl) {
@@ -923,7 +938,7 @@ $("#vmFolder").addEventListener("click", e => {
 /* Éditeur : choix d'une action Voicemod */
 function vmEditorHTML(d) {
   const sub = d.kind;
-  const boards = ((VM.s && VM.s.boards) || []).filter(b => b.sounds.length);
+  const boards = vmBoards();
   const voices = ((VM.s && VM.s.voices) || []).filter(v => v.enabled);
   if (!VM.eb || !boards.some(b => b.id === VM.eb)) VM.eb = (boards.find(b => b.sounds.some(x => x.id === d.sound)) || boards[0] || {}).id;
   const eb = boards.find(b => b.id === VM.eb);

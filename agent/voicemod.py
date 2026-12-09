@@ -19,8 +19,9 @@ TOGGLES = {"vc": "toggleVoiceChanger", "hear": "toggleHearMyVoice", "mute": "tog
 
 
 def low(d):
-    """Clés en minuscules (la doc de Voicemod mélange « Id » et « id », « Name » et « name »)."""
-    return {str(k).lower(): v for k, v in d.items()} if isinstance(d, dict) else {}
+    """Clés en minuscules (la doc de Voicemod mélange « Id » et « id », « Name » et « name », et a même des
+    clés comme « isCustom" » avec un guillemet en trop)."""
+    return {str(k).lower().strip('" '): v for k, v in d.items()} if isinstance(d, dict) else {}
 
 
 class VM:
@@ -87,7 +88,8 @@ class VM:
                     sounds.append({"id": str(s.get("id", "")), "name": s.get("name", "")[:40],
                                    "enabled": s.get("enabled", True) is not False})
                 boards.append({"id": str(b.get("id", "")), "name": b.get("name", "")[:30],
-                               "enabled": b.get("enabled", True) is not False, "sounds": sounds})
+                               "enabled": b.get("enabled", True) is not False, "sounds": sounds,
+                               "custom": bool(b.get("iscustom")) if "iscustom" in b else None})
             self.boards = boards
             self.map_files()
         elif kind == "getMemes":
