@@ -1,7 +1,7 @@
 """
 Mises à jour automatiques de Stream Deck PC.
 
-Au démarrage puis toutes les 6 h, on regarde la dernière version publiée sur GitHub (page Releases du repo).
+Au démarrage puis toutes les 15 min, on regarde la dernière version publiée sur GitHub (page Releases du repo).
 Si elle est plus récente, on télécharge le nouvel exe à côté de l'actuel, on attend un moment calme
 (aucun appui depuis 1 min), on échange les fichiers, on relance la nouvelle version (rangée près de
 l'horloge) et on ferme l'ancienne. Windows permet de renommer un exe en cours d'utilisation : l'ancien
@@ -17,7 +17,7 @@ import urllib.request
 
 REPO = "paulremont37-commits/liseuse"
 ASSET = "StreamDeckPC.exe"
-EVERY = 6 * 3600
+EVERY = 15 * 60   # GitHub autorise 60 vérifications par heure : 4 par heure, c'est large
 
 
 def res(name):
