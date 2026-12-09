@@ -81,6 +81,20 @@ class Api:
             st.push(st.rl.summary())
         return True
 
+    def set_auto_update(self, on):
+        st = self._app.st
+        st.cfg["autoUpdate"] = bool(on)
+        st.save_cfg()
+        return st.cfg["autoUpdate"]
+
+    def update_now(self):
+        import asyncio
+        import update as update_mod
+        st = self._app.st
+        if getattr(st, "loop", None):
+            asyncio.run_coroutine_threadsafe(update_mod.check(st, force=True), st.loop)
+        return True
+
     def open_guide(self):
         webbrowser.open(GUIDE)
 
@@ -192,6 +206,7 @@ def run(st, start_server, tray_only=False):
     start_server(st)
     try:
         app = App(st, tray_only)
+        st.request_quit = lambda: threading.Thread(target=app.quit, daemon=True).start()
         app.start_tray()
         webview.start()
     except Exception as e:  # WebView2 absent, etc. : on le dit au lieu de rien afficher

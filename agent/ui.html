@@ -166,7 +166,8 @@ footer .right{display:flex;gap:8px;margin-left:auto}
 
   <footer>
     <button class="sw" id="auto" role="switch" aria-checked="false" data-act="auto"><span class="switch"></span>Lancer avec Windows</button>
-    <span class="note">Fermer la fenêtre la range près de l'horloge : le Stream Deck continue de marcher.</span>
+    <button class="sw" id="upd" role="switch" aria-checked="true" data-act="upd"><span class="switch"></span>Mises à jour auto</button>
+    <span class="note" id="verNote">Fermer la fenêtre la range près de l'horloge : le Stream Deck continue de marcher.</span>
     <div class="right"><button class="btn" data-act="guide">Guide</button><button class="btn danger" data-act="quit">Quitter</button></div>
   </footer>
 </div>
@@ -203,6 +204,12 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     // démarrage avec Windows
     $("#auto").setAttribute("aria-checked", String(!!s.autostart));
     $("#auto").hidden = !s.canAutostart;
+    // version et mises à jour
+    $("#upd").setAttribute("aria-checked", String(!!s.autoUpdate));
+    $("#upd").hidden = !s.canAutostart;
+    const u = s.update || {};
+    $("#verNote").innerHTML = `v${esc(s.version || "?")} · ` + (u.state === "available" && !s.autoUpdate ? `${esc(u.text)} <button class="btn" data-act="upd-now">Installer</button>`
+      : u.text ? esc(u.text) : u.state === "ok" ? "à jour. Fermer la fenêtre la range près de l'horloge." : "Fermer la fenêtre la range près de l'horloge.");
     $("#ask").hidden = !s.askAutostart;
     // activité
     if (s.events.length) {
@@ -255,6 +262,8 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     if (act === "new-code") { confirmNew = true; draw({ ...last, events: [] }); }
     else if (act === "keep") { confirmNew = false; draw({ ...last, events: [] }); }
     else if (act === "new-yes") { confirmNew = false; await api.new_code(); tick(); }
+    else if (act === "upd") { await api.set_auto_update(b.getAttribute("aria-checked") !== "true"); tick(); }
+    else if (act === "upd-now") { await api.update_now(); tick(); }
     else if (act === "auto") { await api.set_autostart(b.getAttribute("aria-checked") !== "true"); tick(); }
     else if (act === "ask-yes" || act === "ask-no") { await api.set_autostart(act === "ask-yes"); tick(); }
     else if (act === "guide") api.open_guide();

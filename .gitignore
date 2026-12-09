@@ -8,3 +8,4 @@ android/local.properties
 __pycache__/
 *.pyc
 agent/adb/
+agent/version.txt

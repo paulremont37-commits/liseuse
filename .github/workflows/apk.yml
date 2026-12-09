@@ -73,8 +73,9 @@ jobs:
 
       - name: Fabriquer StreamDeckPC.exe
         run: |
+          Set-Content -Path agent/version.txt -Value "1.0.${{ github.run_number }}" -NoNewline
           pip install -r agent/requirements.txt
-          pyinstaller --onefile --noconsole --name StreamDeckPC --icon agent/icon.ico --paths agent --hidden-import gui --hidden-import media --hidden-import mixer --hidden-import rl --hidden-import cable --hidden-import focus --collect-submodules pycaw --collect-submodules comtypes --collect-submodules winrt --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections --hidden-import winrt.windows.storage.streams --hidden-import winrt.windows.media.control --add-data "agent/ui.html;." --add-data "agent/icon.ico;." --add-data "agent/bricolage-800.woff2;." --add-data "agent/adb;adb" agent/agent.py
+          pyinstaller --onefile --noconsole --name StreamDeckPC --icon agent/icon.ico --paths agent --hidden-import gui --hidden-import media --hidden-import mixer --hidden-import rl --hidden-import cable --hidden-import focus --hidden-import update --collect-submodules pycaw --collect-submodules comtypes --collect-submodules winrt --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections --hidden-import winrt.windows.storage.streams --hidden-import winrt.windows.media.control --add-data "agent/ui.html;." --add-data "agent/icon.ico;." --add-data "agent/bricolage-800.woff2;." --add-data "agent/adb;adb" --add-data "agent/version.txt;." agent/agent.py
 
       - name: Vérifier la musique en cours avant compilation
         shell: pwsh
@@ -93,6 +94,7 @@ jobs:
           if ($r.mixer_state -is [string] -and $r.mixer_state -match "ModuleNotFound|ImportError") { Write-Output "::error::Module manquant pour le mixer : $($r.mixer_state)"; exit 1 }
           if ($r.mixer_state -is [string]) { Write-Output "::warning::Mixer sur la machine de compilation : $($r.mixer_state)" }
           if ($r.rl_import -ne "ok") { Write-Output "::error::Stats Rocket League absentes de l'exe : $($r.rl_import)"; exit 1 }
+          if ("$($r.version)" -ne "1.0.${{ github.run_number }}") { Write-Output "::error::version absente de l'exe : $($r.version)"; exit 1 }
           if (-not ("$($r.focus)" -like "ok*")) { Write-Output "::error::pages auto : $($r.focus)"; exit 1 }
           if (-not ("$($r.adb)" -like "Android Debug Bridge*")) { Write-Output "::error::adb absent de l'exe : $($r.adb)"; exit 1 }
           if ($r.gui_import -ne "ok") { Write-Output "::error::Fenêtre absente de l'exe : $($r.gui_import)"; exit 1 }

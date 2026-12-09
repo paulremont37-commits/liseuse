@@ -239,6 +239,8 @@ class State:
                 "tablets": tablets, "presses": self.presses, "music": self.media_info,
                 "rl": self.rl.summary() if self.rl else None, "usb": dict(self.usb),
                 "events": [e for e in self.events if e["seq"] > since], "seq": self.seq,
+                "version": getattr(self, "version", "dev"), "update": dict(getattr(self, "update", {}) or {}),
+                "autoUpdate": self.cfg.get("autoUpdate", True),
                 "autostart": autostart_on(), "canAutostart": bool(getattr(sys, "frozen", False) and sys.platform == "win32"),
                 "askAutostart": not self.cfg.get("askedAutostart") and bool(getattr(sys, "frozen", False) and sys.platform == "win32"),
             }
@@ -416,6 +418,7 @@ async def do_press(st, ws, rid, keys, label):
             except OSError:
                 pass
     st.presses += 1
+    st.last_press = time.time()
     st.event("press", f"{label or 'Bouton'} → {describe(keys)}", label=label or "Bouton", keys=describe(keys))
 
 
@@ -467,6 +470,11 @@ async def serve(st):
         asyncio.get_running_loop().create_task(usb_mod.loop(st, st.port))
     except Exception as e:
         st.usb = {"state": "noadb", "text": f"Liaison USB indisponible : {type(e).__name__}: {e}"}
+    try:  # mises à jour automatiques de l'exe
+        import update as update_mod
+        asyncio.get_running_loop().create_task(update_mod.loop(st))
+    except Exception as e:
+        st.event("warn", f"Mises à jour automatiques indisponibles : {type(e).__name__}: {e}")
     try:  # pages automatiques : appli au premier plan
         import focus as focus_mod
         asyncio.get_running_loop().create_task(focus_mod.loop(st, lambda m: broadcast(st, m)))
@@ -617,6 +625,11 @@ if __name__ == "__main__":
             res["rl_status"] = rl_mod.api_status()[0]
         except Exception as e:
             res["rl_import"] = f"{type(e).__name__}: {e}"
+        try:
+            import update as update_mod
+            res["version"] = update_mod.current()
+        except Exception as e:
+            res["version"] = f"{type(e).__name__}: {e}"
         try:
             import focus as focus_mod
             fg = focus_mod.foreground()
