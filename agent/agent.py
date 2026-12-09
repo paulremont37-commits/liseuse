@@ -27,7 +27,7 @@ import websockets
 
 PORT = int(os.environ.get("DECK_PORT", "8765"))
 APP = "Stream Deck PC"
-PROTO = 2   # version du protocole envoyée à la tablette (2 = boutons Volume + / − d'une appli)
+PROTO = 3   # version du protocole envoyée à la tablette (2 = Volume + / − d'une appli, 3 = pages automatiques)
 DRYRUN = os.environ.get("DECK_DRYRUN") == "1" or sys.platform != "win32"
 
 # --------------------------------------------------------------------------- touches
@@ -327,6 +327,8 @@ async def handler(ws):
                 await ws.send(json.dumps(m))
         except Exception:
             pass
+    if getattr(st, "focus", None):
+        await ws.send(json.dumps({"type": "focus", **st.focus}))
     try:
         async for raw in ws:
             try:
@@ -337,6 +339,9 @@ async def handler(ws):
                 await ws.send(json.dumps({"type": "pong", "id": msg.get("id")}))
             elif msg.get("type") in ("mixer_get", "mixer_set"):
                 await mixer_message(ws, msg)
+            elif msg.get("type") == "apps_get":
+                import focus as focus_mod
+                await ws.send(json.dumps(await asyncio.to_thread(focus_mod.apps_message, st)))
             elif msg.get("type") == "mixer_step":
                 await mixer_step(st, ws, msg)
             elif msg.get("type") in ("rl_get", "rl_reset"):
@@ -462,6 +467,11 @@ async def serve(st):
         asyncio.get_running_loop().create_task(usb_mod.loop(st, st.port))
     except Exception as e:
         st.usb = {"state": "noadb", "text": f"Liaison USB indisponible : {type(e).__name__}: {e}"}
+    try:  # pages automatiques : appli au premier plan
+        import focus as focus_mod
+        asyncio.get_running_loop().create_task(focus_mod.loop(st, lambda m: broadcast(st, m)))
+    except Exception as e:
+        st.event("warn", f"Pages automatiques indisponibles : {type(e).__name__}: {e}")
     try:  # session Rocket League (API officielle du jeu)
         import rl as rl_mod
         asyncio.get_running_loop().create_task(rl_mod.loop(st, lambda m: broadcast(st, m)))
@@ -607,6 +617,12 @@ if __name__ == "__main__":
             res["rl_status"] = rl_mod.api_status()[0]
         except Exception as e:
             res["rl_import"] = f"{type(e).__name__}: {e}"
+        try:
+            import focus as focus_mod
+            fg = focus_mod.foreground()
+            res["focus"] = f"ok ({len(focus_mod.open_apps())} applis, premier plan : {fg['name'] if fg else 'aucun'})"
+        except Exception as e:
+            res["focus"] = f"{type(e).__name__}: {e}"
         try:
             import cable as usb_mod
             path = usb_mod.adb_path()

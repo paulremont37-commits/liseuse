@@ -99,6 +99,15 @@ button{cursor:pointer}
 .tile.voltile .keys{opacity:1;font-variant-numeric:tabular-nums}
 .keydup{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--fg,#fff);line-height:1.4}
 .keydup span{flex:1 1 260px;min-width:0}
+#autoBtn svg{width:22px;height:22px}
+#autoBtn[aria-pressed="true"]{color:var(--muted);opacity:.7}
+.ap-page{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:10px}
+.ap-page h4{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:8px}
+.ap-page h4 small{color:var(--muted);font-weight:500;font-size:13px}
+.ap-pick{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.chip .x{margin-left:6px;opacity:.6}
+.ap-now{color:var(--muted);margin:6px 0 0}
+.ap-now b{color:var(--fg,#fff)}
 .keyauto{display:flex;align-items:center;gap:14px;margin-top:10px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:var(--panel)}
 .keyauto div{flex:1;min-width:0}.keyauto small{display:block;color:var(--muted);font-size:13px}
 .keyauto b{display:block;font-size:22px;margin-top:2px;font-variant-numeric:tabular-nums}
@@ -320,6 +329,7 @@ body.asleep *,body.asleep *::before,body.asleep *::after{animation:none!importan
     <nav class="tabs" id="tabs" aria-label="Pages"></nav>
     <div class="bat" id="bat" hidden><span class="bshape"><i></i></span><b id="batTxt"></b></div>
     <div class="clock" id="clock"></div>
+    <button class="ib" id="autoBtn" hidden aria-pressed="false" aria-label="Pages automatiques"></button>
     <button class="ib" id="mixBtn" aria-label="Mixer : volume de chaque appli"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
     <button class="ib" id="editBtn" aria-pressed="false" aria-label="Modifier les boutons"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg></button>
     <button class="ib" id="setBtn" aria-label="Réglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
@@ -433,7 +443,7 @@ function defaults() {
 }
 
 /* ---------------- état ---------------- */
-let st = { pc: null, code: "", cols: 5, pages: defaults(), page: 0, states: {}, seenHelp: false, sleep: 60 };
+let st = { pc: null, code: "", cols: 5, pages: defaults(), page: 0, states: {}, seenHelp: false, sleep: 60, autoPage: true };
 try { const s = JSON.parse(localStorage.getItem("deck.v1") || "null"); if (s && Array.isArray(s.pages)) st = Object.assign(st, s); } catch (e) {}
 // Une page = une liste de cases ; null = case vide (les boutons gardent la place où on les a mis).
 const trimPages = () => st.pages.forEach(p => { p.tiles = p.tiles || []; while (p.tiles.length && !p.tiles[p.tiles.length - 1]) p.tiles.pop(); });
@@ -480,6 +490,8 @@ function connect() {
     else if (m.type === "media") onMedia(m);
     else if (m.type === "mixer") onMixer(m);
     else if (m.type === "rl") onRl(m);
+    else if (m.type === "focus") onFocus(m);
+    else if (m.type === "apps") onApps(m);
   };
   ws.onclose = () => { C.ws = null; if (C.state === "on") toast("Connexion au PC perdue. Nouvelle tentative…"); later(); };
 }
@@ -552,7 +564,7 @@ function renderGrid() {
   g.innerHTML = L.html;
   paintMedia(); paintRl();
 }
-function render() { renderTabs(); renderGrid(); $("#editBtn").setAttribute("aria-pressed", String(editing)); markClashes(); }
+function render() { renderTabs(); renderGrid(); $("#editBtn").setAttribute("aria-pressed", String(editing)); markClashes(); paintAutoBtn(); }
 function markClashes() {  // en modification : contour rouge sur les boutons dont le raccourci se mélange avec un autre
   if (!editing) return;
   const bad = new Set(); dupPairs().forEach(([x, y]) => { bad.add(x.id); bad.add(y.id); });
@@ -794,6 +806,64 @@ let avPoll = 0;
 function pollAvApps() {
   clearInterval(avPoll); mixSend({ type: "mixer_get" });
   avPoll = setInterval(() => { if (!$("#avApps")) { clearInterval(avPoll); return; } mixSend({ type: "mixer_get" }); }, 1500);
+}
+
+/* ---------------- pages automatiques ---------------- */
+// Le PC dit quelle appli est au premier plan (seulement quand elle change). Si une page est liée à cette appli,
+// on glisse dessus. Changer de page à la main n'est jamais annulé : on attend le prochain changement d'appli.
+const AP = { apps: null, pick: -1, poll: 0 };
+const LOCK_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const AUTO_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="m10 8 3 2-3 2"/></svg>';
+const linked = () => st.pages.some(p => (p.apps || []).length);
+function paintAutoBtn() {
+  const b = $("#autoBtn"); if (!b) return;
+  b.hidden = !linked();
+  b.setAttribute("aria-pressed", String(!st.autoPage));
+  b.innerHTML = st.autoPage ? AUTO_ICON : LOCK_ON;
+  b.setAttribute("aria-label", st.autoPage ? "Pages automatiques activées (toucher pour mettre en pause)" : "Pages automatiques en pause (toucher pour réactiver)");
+}
+function autoSummary() {
+  const n = st.pages.reduce((a, p) => a + (p.apps || []).length, 0);
+  if (!n) return "La page suit l'appli ouverte sur le PC. Aucune appli liée pour l'instant.";
+  return (st.autoPage ? "Activées" : "En pause") + " · " + st.pages.filter(p => (p.apps || []).length).map(p => `${esc(p.name)} : ${p.apps.map(a => esc(a.name)).join(", ")}`).join(" · ");
+}
+function onFocus(m, force) {
+  C.focus = { app: m.app, name: m.name };
+  const now = $("#apNow"); if (now) now.innerHTML = `Appli au premier plan sur le PC : <b>${esc(m.name)}</b>`;
+  if (!st.autoPage || editing || $("#sheetRoot").innerHTML || !$("#setup").hidden) return;
+  const idx = st.pages.findIndex(p => (p.apps || []).some(a => a.app === m.app));
+  if (idx < 0 || idx === st.page) return;
+  if (asleep) { st.page = idx; save(); renderTabs(); renderGrid(); return; }
+  const go = (tries) => { if (gest || SW.busy) { if (tries < 10) setTimeout(() => go(tries + 1), 250); return; } if (idx !== st.page) slideTo(idx); };
+  go(0);
+}
+function onApps(m) { AP.apps = m.apps || []; if (m.focus) C.focus = m.focus; drawAutoPages(); }
+function openAutoPages() {
+  AP.pick = -1;
+  drawAutoPages();
+  if ((C.ver || 1) < 3) return;
+  clearInterval(AP.poll); mixSend({ type: "apps_get" });
+  AP.poll = setInterval(() => { if (!$("#apSheet")) { clearInterval(AP.poll); return; } mixSend({ type: "apps_get" }); }, 3000);
+}
+function drawAutoPages() {
+  const root = $("#sheetRoot");
+  if (root.innerHTML && !$("#apSheet")) return;
+  const old = (C.ver || 1) < 3 && C.state === "on";
+  const list = AP.apps || [];
+  root.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" id="apSheet" role="dialog" aria-modal="true">
+    <h2>Pages automatiques</h2>
+    <div class="help">Lie une appli du PC à une page : quand tu passes sur cette appli, le Stream Deck glisse tout seul sur sa page. Si tu changes de page à la main, il te laisse tranquille jusqu'au prochain changement d'appli. Une appli sans page ne fait rien bouger.</div>
+    <div class="toggle-row"><div>Activées<small>Le bouton dans la barre du haut les met en pause d'un appui.</small></div><button class="switch" role="switch" data-act="ap-toggle" aria-checked="${st.autoPage}" aria-label="Pages automatiques"></button></div>
+    ${old ? `<p class="err">Ton Stream Deck PC est une ancienne version : télécharge la dernière (v1.0.41 ou plus) pour les pages automatiques.</p>` : C.state !== "on" ? `<p class="err">Branche le PC pour voir ses applis.</p>` : `<p class="ap-now" id="apNow">${C.focus ? `Appli au premier plan sur le PC : <b>${esc(C.focus.name)}</b>` : "Passe sur une appli du PC pour la voir ici."}</p>`}
+    ${st.pages.map((p, i) => {
+      const apps = p.apps || [];
+      return `<div class="ap-page"><h4>${esc(p.name)} ${apps.length ? "" : "<small>aucune appli</small>"}</h4>
+        <div class="chips">${apps.map(a => `<button class="chip" data-apdel="${i}|${esc(a.app)}" aria-pressed="true" aria-label="Retirer ${esc(a.name)}">${esc(a.name)}<span class="x">✕</span></button>`).join("")}<button class="chip" data-apadd="${i}">+ Lier une appli</button></div>
+        ${AP.pick === i ? `<div class="ap-pick"><div class="chips">${list.length ? list.filter(a => !apps.some(x => x.app === a.app)).map(a => { const other = st.pages.findIndex(q => (q.apps || []).some(x => x.app === a.app)); return `<button class="chip" data-appick="${i}|${esc(a.app)}|${esc(a.name)}">${esc(a.name)}${other >= 0 ? ` <small>(page ${esc(st.pages[other].name)})</small>` : ""}</button>`; }).join("") : `<span class="hint-s">${C.state === "on" && !old ? "Chargement des applis du PC…" : "Branche le PC pour voir ses applis."}</span>`}</div>
+          <p class="hint-s">L'appli n'est pas là ? Ouvre-la sur le PC, elle apparaît en quelques secondes.</p></div>` : ""}
+      </div>`; }).join("")}
+    <div class="foot"><button class="btn primary" data-act="close">Fermer</button></div>
+  </div></div>`;
 }
 
 /* ---------------- appuis ---------------- */
@@ -1198,6 +1268,7 @@ function openSettings(confirmReset) {
     <h2>Réglages</h2>
     <div class="toggle-row" style="border:0"><div>PC<small>Câble USB · ${C.state === "on" ? esc(C.name) + " connecté" : "non branché"}</small></div><button class="btn" data-act="setup">Aide</button></div>
     <div class="toggle-row"><div>Colonnes</div><div class="chips">${[3, 4, 5, 6, 7].map(n => `<button class="chip" data-cols="${n}" aria-pressed="${st.cols === n}">${n}</button>`).join("")}</div></div>
+    <div class="toggle-row"><div>Pages automatiques<small>${autoSummary()}</small></div><button class="btn" data-act="auto-pages">Régler</button></div>
     <div class="toggle-row"><div>Page « ${esc(st.pages[st.page].name)} »<small>Renommer ou supprimer la page affichée.</small></div><div class="chips"><button class="chip" data-act="rename-page">Renommer</button>${st.pages.length > 1 ? `<button class="chip" data-act="del-page">Supprimer</button>` : ""}</div></div>
     <div class="toggle-row"><div>Veille de l'écran<small>Sans toucher la tablette, l'écran passe au minimum et le Wi-Fi s'économise. Un toucher le rallume (sans appuyer sur un bouton).</small></div><div class="chips">${[[30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Jamais"]].map(([v, l]) => `<button class="chip" data-sleep="${v}" aria-pressed="${(st.sleep ?? 60) === v}">${l}</button>`).join("")}</div></div>
     <div class="toggle-row"><div>États des boutons<small>Si un bouton affiche « Coupé » alors que ce n'est plus le cas.</small></div><button class="btn" data-act="reset-states">Tout éteindre</button></div>
@@ -1274,6 +1345,7 @@ document.addEventListener("click", async e => {
     return; }
   if (t.closest("#setBtn")) { openSettings(); return; }
   if (t.closest("#mixBtn")) { openMixer(); return; }
+  if (t.closest("#autoBtn")) { st.autoPage = !st.autoPage; save(); paintAutoBtn(); toast(st.autoPage ? "Pages automatiques activées : la page suit l'appli ouverte sur le PC." : "Pages automatiques en pause : la page ne bouge plus toute seule.", 3000); if (st.autoPage && C.focus) onFocus(C.focus, true); return; }
   if (draft && $("#sheetRoot").innerHTML) {
     const c = t.closest("[data-color]"); if (c) { readDraft(); draft.color = c.dataset.color; drawEditor(); return; }
     const tk = t.closest("[data-tkind]");
@@ -1298,10 +1370,20 @@ document.addEventListener("click", async e => {
   }
   const sl = t.closest("[data-sleep]"); if (sl) { st.sleep = +sl.dataset.sleep; save(); armSleep(); openSettings(); return; }
   const co = t.closest("[data-cols]"); if (co) { st.cols = +co.dataset.cols; save(); renderGrid(); openSettings(); return; }
+  const apa = t.closest("[data-apadd]"); if (apa) { const i = +apa.dataset.apadd; AP.pick = AP.pick === i ? -1 : i; drawAutoPages(); return; }
+  const apd = t.closest("[data-apdel]"); if (apd) { const [i, app] = apd.dataset.apdel.split("|"); const p = st.pages[+i]; p.apps = (p.apps || []).filter(a => a.app !== app); save(); paintAutoBtn(); drawAutoPages(); return; }
+  const app_ = t.closest("[data-appick]"); if (app_) {
+    const [i, app, name] = app_.dataset.appick.split("|");
+    st.pages.forEach(p => { if (p.apps) p.apps = p.apps.filter(a => a.app !== app); });   // une appli = une seule page
+    const p = st.pages[+i]; p.apps = [...(p.apps || []), { app, name }]; save(); paintAutoBtn(); AP.pick = -1; drawAutoPages();
+    toast(`${name} → page « ${p.name} ».`, 2200); return;
+  }
   const a = t.closest("[data-act]"); if (!a) return;
   const act = a.dataset.act;
   if (act === "scrim" && t !== a) return;
   if (act === "scrim" || act === "close") { $("#sheetRoot").innerHTML = ""; draft = null; return; }
+  if (act === "auto-pages") { $("#sheetRoot").innerHTML = ""; openAutoPages(); return; }
+  if (act === "ap-toggle") { st.autoPage = !st.autoPage; save(); paintAutoBtn(); drawAutoPages(); return; }
   if (act === "rl-reset") { drawRl(true); return; }
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
