@@ -211,9 +211,9 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     // version et mises à jour
     $("#upd").setAttribute("aria-checked", String(!!s.autoUpdate));
     $("#upd").hidden = !s.canAutostart;
-    const u = s.update || {};
-    $("#verNote").innerHTML = `v${esc(s.version || "?")} · ` + (u.state === "available" && !s.autoUpdate ? `${esc(u.text)} <button class="btn" data-act="upd-now">Installer</button>`
-      : u.text ? esc(u.text) : u.state === "ok" ? `à jour <button class="btn" data-act="upd-now">Vérifier maintenant</button>` : "Fermer la fenêtre la range près de l'horloge.");
+    const upd = s.update || {};
+    $("#verNote").innerHTML = `v${esc(s.version || "?")} · ` + (upd.state === "available" && !s.autoUpdate ? `${esc(upd.text)} <button class="btn" data-act="upd-now">Installer</button>`
+      : upd.text ? esc(upd.text) : upd.state === "ok" ? `à jour <button class="btn" data-act="upd-now">Vérifier maintenant</button>` : "Fermer la fenêtre la range près de l'horloge.");
     $("#ask").hidden = !s.askAutostart;
     // activité
     if (s.events.length) {

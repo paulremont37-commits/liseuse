@@ -63,6 +63,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Vérifier le code des fenêtres (une erreur bloquerait l'affichage)
+        run: node .github/checkjs.js agent/ui.html deck/index.html
+
       - name: Récupérer adb (liaison par câble USB)
         shell: pwsh
         run: |
