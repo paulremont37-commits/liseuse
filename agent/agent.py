@@ -27,7 +27,7 @@ import websockets
 
 PORT = int(os.environ.get("DECK_PORT", "8765"))
 APP = "Stream Deck PC"
-PROTO = 3   # version du protocole envoyée à la tablette (2 = Volume + / − d'une appli, 3 = pages automatiques)
+PROTO = 4   # protocole envoyé à la tablette (2 = Volume +/− d'une appli, 3 = pages auto, 4 = Voicemod direct)
 DRYRUN = os.environ.get("DECK_DRYRUN") == "1" or sys.platform != "win32"
 
 # --------------------------------------------------------------------------- touches
@@ -238,6 +238,8 @@ class State:
                 "listening": self.listening, "dryrun": DRYRUN, "host": socket.gethostname(),
                 "tablets": tablets, "presses": self.presses, "music": self.media_info,
                 "rl": self.rl.summary() if self.rl else None, "usb": dict(self.usb),
+                "vm": ({"state": self.vm.state, "text": self.vm.text(), "hasKey": bool(self.cfg.get("voicemod_key"))}
+                       if getattr(self, "vm", None) else None),
                 "events": [e for e in self.events if e["seq"] > since], "seq": self.seq,
                 "version": getattr(self, "version", "dev"), "update": dict(getattr(self, "update", {}) or {}),
                 "autoUpdate": self.cfg.get("autoUpdate", True),
@@ -322,7 +324,7 @@ async def handler(ws):
     with st.lock:
         st.clients[ws] = {"ip": ip, "since": time.time()}
     st.event("on", f"Tablette connectée ({ip})")
-    for mod in ("media", "rl"):
+    for mod in ("media", "rl", "voicemod"):
         try:
             m = __import__(mod).current(st)
             if m:
@@ -341,6 +343,9 @@ async def handler(ws):
                 await ws.send(json.dumps({"type": "pong", "id": msg.get("id")}))
             elif msg.get("type") in ("mixer_get", "mixer_set"):
                 await mixer_message(ws, msg)
+            elif str(msg.get("type", "")).startswith("vm_"):
+                import voicemod as vm_mod
+                asyncio.get_running_loop().create_task(vm_mod.handle(st, ws, msg))
             elif msg.get("type") == "apps_get":
                 import focus as focus_mod
                 await ws.send(json.dumps(await asyncio.to_thread(focus_mod.apps_message, st)))
@@ -470,6 +475,11 @@ async def serve(st):
         asyncio.get_running_loop().create_task(usb_mod.loop(st, st.port))
     except Exception as e:
         st.usb = {"state": "noadb", "text": f"Liaison USB indisponible : {type(e).__name__}: {e}"}
+    try:  # Voicemod piloté directement (clé de la Control API)
+        import voicemod as vm_mod
+        asyncio.get_running_loop().create_task(vm_mod.loop(st, lambda m: broadcast(st, m)))
+    except Exception as e:
+        st.event("warn", f"Voicemod indisponible : {type(e).__name__}: {e}")
     try:  # mises à jour automatiques de l'exe
         import update as update_mod
         asyncio.get_running_loop().create_task(update_mod.loop(st))
@@ -619,6 +629,11 @@ if __name__ == "__main__":
                     res["mixer_state"] = f"{type(e).__name__}: {e}"
         except Exception as e:
             res["mixer_import"] = f"{type(e).__name__}: {e}"
+        try:
+            import voicemod  # noqa: F401
+            res["vm_import"] = "ok"
+        except Exception as e:
+            res["vm_import"] = f"{type(e).__name__}: {e}"
         try:
             import rl as rl_mod
             res["rl_import"] = "ok"

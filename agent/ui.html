@@ -150,6 +150,10 @@ footer .right{display:flex;gap:8px;margin-left:auto}
       <div class="usb" id="usb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v14"/><path d="m9 5 3-3 3 3"/><path d="M12 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/><path d="M12 12 7 9V7"/><rect x="5.5" y="5" width="3" height="2" rx=".5"/><path d="m12 10 5-2.5V6"/><circle cx="17" cy="5" r="1.2"/></svg><div><b id="usbTitle">…</b><span id="usbTxt"></span></div></div>
       <ol class="hint steps" id="hint"><li>Sur la tablette, une seule fois : Paramètres → À propos → Informations sur le logiciel → touche 7 fois « Numéro de version ». Puis Options de développement → active <b>Débogage USB</b>.</li><li>Branche la tablette au PC avec un câble USB.</li><li>Sur la tablette, coche <b>Toujours autoriser</b> puis <b>Autoriser</b>.</li></ol>
     </section>
+    <section class="card rlcard" id="vm">
+      <h2>Voicemod <span class="n" id="vmState"></span></h2>
+      <div id="vmBody"></div>
+    </section>
     <section class="card rlcard" id="rl">
       <h2>Rocket League <span class="n" id="rlState"></span></h2>
       <div id="rlBody"></div>
@@ -225,13 +229,27 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     }
     $("#empty").hidden = $("#feed").children.length > 0;
     $("#feed").hidden = !$("#empty").hidden;
-    drawRl(s.rl);
+    drawRl(s.rl); drawVm(s.vm);
     const mu = $("#music"); mu.hidden = !s.music;
     if (s.music) { $("#musicTxt").textContent = s.music; mu.className = "music" + (/^(Erreur|Indisponible)/.test(s.music) ? " bad" : /^(Rien|Recherche)/.test(s.music) ? " idle" : ""); mu.title = s.music; }
     $("#count").textContent = s.presses ? `${s.presses} appui${s.presses > 1 ? "s" : ""}` : "";
     seq = s.seq; first = false;
   }
 
+  let vmEditing = false;
+  function drawVm(v) {
+    const st = $("#vmState"), b = $("#vmBody");
+    if (!v) { st.textContent = ""; b.innerHTML = `<p class="rlnote">Démarrage…</p>`; return; }
+    st.textContent = v.state === "on" ? "connecté" : v.state === "off" && v.hasKey ? "en attente de Voicemod" : "";
+    st.style.color = v.state === "on" ? "var(--green)" : v.state === "refused" ? "var(--red)" : "";
+    if (vmEditing) return;
+    if (!v.hasKey || v.state === "refused") {
+      b.innerHTML = `<p class="rlnote">${v.state === "refused" ? "Voicemod a refusé la clé : recolle-la, sans espace." : "Pour piloter Voicemod sans raccourci (soundboard rempli tout seul, voix, micro) : demande ta clé gratuite à Voicemod (reçue par mail en quelques minutes), puis colle-la ici."}</p>
+        <div class="rlrow"><input id="vmKey" type="password" autocomplete="off" placeholder="Colle ta clé Voicemod" style="flex:1 1 220px"><button class="btn primary" data-act="vm-key-ok">Enregistrer</button><button class="btn" data-act="vm-key-page">Demander une clé</button></div>`;
+      return;
+    }
+    b.innerHTML = `<div class="rlrow"><p class="rlnote" style="flex:1 1 220px">${esc(v.text)}</p><button class="btn sm" data-act="vm-key-change">Changer la clé</button></div>`;
+  }
   let rlEditing = false;
   function drawRl(r) {
     const st = $("#rlState"), b = $("#rlBody");
@@ -269,6 +287,9 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (act === "guide") api.open_guide();
     else if (act === "rl-enable") { b.disabled = true; const err = await api.rl_enable(); if (err) { b.disabled = false; rlEditing = true; alert_(err); setTimeout(() => { rlEditing = false; }, 8000); } else tick(); }
     else if (act === "rl-reset") { await api.rl_reset(); tick(); }
+    else if (act === "vm-key-ok") { await api.vm_key($("#vmKey").value); vmEditing = false; tick(); }
+    else if (act === "vm-key-page") { await api.open_vm_key_page(); }
+    else if (act === "vm-key-change") { vmEditing = false; drawVm({ hasKey: false, state: "nokey" }); vmEditing = true; }
     else if (act === "rl-name") {
       rlEditing = true;
       $("#rlBody").querySelector(".rlme").closest(".rlrow").innerHTML = `Ton pseudo dans Rocket League <input id="rlName" maxlength="32" value="${esc(last && last.rl && last.rl.meHow === "réglé" ? last.rl.me : "")}" placeholder="vide = détection auto"> <button class="btn sm primary" data-act="rl-name-ok">OK</button>`;

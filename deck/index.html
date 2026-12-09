@@ -100,6 +100,14 @@ button{cursor:pointer}
 .keydup{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--fg,#fff);line-height:1.4}
 .keydup span{flex:1 1 260px;min-width:0}
 #autoBtn svg{width:22px;height:22px}
+.vmfolder{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+.vmhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vmhead .chips{flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.vmgrid{flex:1;min-height:0;overflow-y:auto;display:grid;gap:14px;align-content:start;overscroll-behavior:contain}
+.vmgrid .tile{height:clamp(110px,17vh,170px)}
+.tile .vmpic{width:clamp(40px,42%,84px);aspect-ratio:1;object-fit:contain;border-radius:14px;flex:none}
+.tile.off{opacity:.38}
+.vmempty{color:var(--muted);text-align:center;margin:auto;max-width:520px;line-height:1.5}
 #autoBtn[aria-pressed="true"]{color:var(--muted);opacity:.7}
 .ap-page{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:10px}
 .ap-page h4{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:8px}
@@ -335,6 +343,7 @@ body.asleep *,body.asleep *::before,body.asleep *::after{animation:none!importan
     <button class="ib" id="setBtn" aria-label="Réglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
   </header>
   <main class="grid" id="grid"></main>
+  <section class="vmfolder" id="vmFolder" hidden></section>
   <section class="setup" id="setup" hidden></section>
 </div>
 <div id="sheetRoot"></div>
@@ -491,6 +500,8 @@ function connect() {
     else if (m.type === "mixer") onMixer(m);
     else if (m.type === "rl") onRl(m);
     else if (m.type === "focus") onFocus(m);
+    else if (m.type === "vm") onVm(m);
+    else if (m.type === "vm_bitmaps") onVmBitmaps(m);
     else if (m.type === "apps") onApps(m);
   };
   ws.onclose = () => { C.ws = null; if (C.state === "on") toast("Connexion au PC perdue. Nouvelle tentative…"); later(); };
@@ -530,6 +541,7 @@ function tileHTML(t, span) {
   if (t.kind === "media") return mediaHTML(t, span || 1);
   if (t.kind === "rl") return rlHTML(t, span || 1);
   if (t.kind === "appvol") return volTileHTML(t);
+  if (t.kind && t.kind.startsWith("vm")) return vmTileHTML(t);
   if (t.kind === "mixer") return `<button class="tile mixertile" data-tile="${t.id}" style="--c:${COLORS[t.color] || COLORS.mod}">${ICONS.sliders}<span class="lbl">${esc(t.label || "Mixer")}</span><span class="keys">Volume par appli</span></button>`;
   const on = t.toggle && st.states[t.id];
   return `<button class="tile${on ? " on" : ""}" data-tile="${t.id}" style="--c:${COLORS[t.color] || COLORS.plain};--oc:${COLORS[t.onColor] || COLORS.clip}">
@@ -562,7 +574,7 @@ function renderGrid() {
   g.style.gridTemplateColumns = `repeat(${L.cols},minmax(0,1fr))`; g.style.gridTemplateRows = `repeat(${L.rows},minmax(0,1fr))`;
   g.classList.toggle("editing", editing);
   g.innerHTML = L.html;
-  paintMedia(); paintRl();
+  paintMedia(); paintRl(); vmWantImages();
 }
 function render() { renderTabs(); renderGrid(); $("#editBtn").setAttribute("aria-pressed", String(editing)); markClashes(); paintAutoBtn(); }
 function markClashes() {  // en modification : contour rouge sur les boutons dont le raccourci se mélange avec un autre
@@ -808,6 +820,126 @@ function pollAvApps() {
   avPoll = setInterval(() => { if (!$("#avApps")) { clearInterval(avPoll); return; } mixSend({ type: "mixer_get" }); }, 1500);
 }
 
+/* ---------------- Voicemod (piloté directement par Stream Deck PC) ---------------- */
+const VM = { s: null, img: {}, vimg: {}, asked: new Set(), board: null, open: false };
+const VMI = {
+  board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+  voice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/><path d="m3 3 3 3M21 3l-3 3"/></svg>',
+  vc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2l2-6 3 12 3-9 2 6 2-3h6"/></svg>',
+  hear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.4 2.3M12 17v5"/><path d="m3 3 18 18"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18 9 12l6-6"/></svg>',
+};
+const VMT = { vc: "Voice changer", hear: "M'entendre", mute: "Micro" };
+const vmOn = () => VM.s && VM.s.state === "on";
+const vmSound = id => { for (const b of (VM.s && VM.s.boards) || []) for (const x of b.sounds) if (x.id === id) return x; return null; };
+function vmTileHTML(t) {
+  const c = COLORS[t.color] || COLORS.voice, f = (VM.s && VM.s.flags) || {};
+  if (t.kind === "vmboard") return `<button class="tile" data-tile="${t.id}" style="--c:${c}">${VMI.board}<span class="lbl">${esc(t.label || "Soundboard")}</span><span class="keys">Voicemod</span></button>`;
+  if (t.kind === "vmsound") { const im = VM.img[t.sound]; return `<button class="tile" data-tile="${t.id}" data-vmimg="${esc(t.sound)}" style="--c:${c}">${im ? `<img class="vmpic" src="${im}" alt="">` : VMI.sound}<span class="lbl">${esc(t.label || t.name || "Son")}</span><span class="keys">Voicemod</span></button>`; }
+  if (t.kind === "vmvoice") { const on = VM.s && VM.s.voice === t.voice, im = VM.vimg[t.voice]; return `<button class="tile${on ? " on" : ""}" data-tile="${t.id}" data-vmvimg="${esc(t.voice)}" style="--c:${c};--oc:${COLORS.music}"><span class="flag">Active</span>${im ? `<img class="vmpic" src="${im}" alt="">` : VMI.voice}<span class="lbl">${esc(t.label || t.name || "Voix")}</span><span class="keys">Voix Voicemod</span></button>`; }
+  if (t.kind === "vmtoggle") {
+    const v = f[t.what], on = t.what === "mute" ? v === true : v === true;
+    const sub = v == null ? "Voicemod" : t.what === "mute" ? (v ? "Coupé" : "Actif") : (v ? "Activé" : "Coupé");
+    return `<button class="tile${on ? " on" : ""}" data-tile="${t.id}" style="--c:${c};--oc:${t.what === "mute" ? COLORS.clip : COLORS.mod}"><span class="flag">${t.what === "mute" ? "Coupé" : "Activé"}</span>${VMI[t.what]}<span class="lbl">${esc(t.label || VMT[t.what])}</span><span class="keys">${sub}</span></button>`;
+  }
+  return "";
+}
+function onVm(m) {
+  VM.s = m;
+  if (!editing && !gest && !SW.busy) renderGrid();
+  if (VM.open) drawFolder();
+  if ($("#vmPick")) drawEditor();
+}
+function onVmBitmaps(m) {
+  const dst = m.kind === "voice" ? VM.vimg : VM.img;
+  Object.assign(dst, m.images || {});
+  for (const [id, src] of Object.entries(m.images || {})) {
+    document.querySelectorAll(m.kind === "voice" ? `[data-vmvimg="${CSS.escape(id)}"]` : `[data-vmimg="${CSS.escape(id)}"]`).forEach(el => {
+      const old = el.querySelector(".vmpic, svg"); if (!old) return;
+      const img = document.createElement("img"); img.className = "vmpic"; img.src = src; img.alt = ""; old.replaceWith(img);
+    });
+  }
+}
+function vmWantImages() {
+  if (!vmOn() || C.state !== "on") return;
+  const want = { meme: [], voice: [] };
+  document.querySelectorAll("[data-vmimg]").forEach(el => { const id = el.dataset.vmimg; if (!VM.img[id] && !VM.asked.has("m" + id)) { VM.asked.add("m" + id); want.meme.push(id); } });
+  document.querySelectorAll("[data-vmvimg]").forEach(el => { const id = el.dataset.vmvimg; if (!VM.vimg[id] && !VM.asked.has("v" + id)) { VM.asked.add("v" + id); want.voice.push(id); } });
+  for (const k of ["meme", "voice"]) for (let i = 0; i < want[k].length; i += 30) mixSend({ type: "vm_bitmaps", kind: k, ids: want[k].slice(i, i + 30) });
+}
+function vmAct(msg, label, flashT) {
+  if (C.state !== "on" || !C.ws) { toast("PC non connecté. Branche le câble USB."); return; }
+  if ((C.ver || 1) < 4) { toast("Mets à jour Stream Deck PC pour piloter Voicemod (il se met à jour tout seul, ou bouton Vérifier maintenant).", 5000); return; }
+  if (!vmOn()) { toast(VM.s && VM.s.state === "nokey" || !VM.s ? "Voicemod pas encore branché : colle ta clé Voicemod dans la fenêtre de Stream Deck PC." : VM.s.state === "refused" ? "Voicemod a refusé la clé : vérifie-la dans Stream Deck PC." : "Voicemod n'est pas ouvert sur le PC.", 4500); if (flashT) flashTile(flashT, false); return; }
+  const id = C.seq++;
+  try { C.ws.send(JSON.stringify({ ...msg, id, label })); } catch (e) { return; }
+  try { navigator.vibrate && navigator.vibrate(10); } catch (x) {}
+  const tm = setTimeout(() => { if (C.pending.delete(id) && flashT) flashTile(flashT, false); }, 3000);
+  C.pending.set(id, (ok, reason) => { clearTimeout(tm); if (flashT) flashTile(flashT, ok); if (!ok) toast(reason || "Voicemod n'a pas répondu.", 3500); });
+}
+function vmPress(t) {
+  if (t.kind === "vmboard") { openFolder(); return; }
+  if (t.kind === "vmsound") vmAct({ type: "vm_play", sound: t.sound }, t.label || t.name, t);
+  else if (t.kind === "vmvoice") vmAct({ type: "vm_voice", voice: t.voice }, t.label || t.name, t);
+  else if (t.kind === "vmtoggle") vmAct({ type: "vm_toggle", what: t.what }, t.label || VMT[t.what], t);
+}
+/* Dossier Soundboard : remplace la page par tous les sons de Voicemod */
+function openFolder() {
+  VM.open = true; $("#grid").hidden = true; $("#vmFolder").hidden = false;
+  if (C.state === "on") mixSend({ type: "vm_get" });
+  drawFolder();
+}
+function closeFolder() { VM.open = false; $("#vmFolder").hidden = true; $("#grid").hidden = false; renderGrid(); }
+function drawFolder() {
+  const f = $("#vmFolder"); if (!f) return;
+  const boards = ((VM.s && VM.s.boards) || []).filter(b => b.sounds.length);
+  if (!VM.board || !boards.some(b => b.id === VM.board)) VM.board = (boards.find(b => b.enabled) || boards[0] || {}).id || null;
+  const b = boards.find(x => x.id === VM.board);
+  const cols = Math.max(2, Math.min(innerWidth < 640 ? 3 : 8, st.cols));
+  const scroll = f.querySelector(".vmgrid") ? f.querySelector(".vmgrid").scrollTop : 0;
+  f.innerHTML = `<div class="vmhead"><button class="btn" data-vm="back">${VMI.back} Retour</button>
+      <div class="chips">${boards.map(x => `<button class="chip" data-vmboard="${esc(x.id)}" aria-pressed="${x.id === VM.board}">${esc(x.name)}${x.enabled ? "" : " (PRO)"}</button>`).join("")}</div>
+      <button class="btn danger solid" data-vm="stop">${VMI.stop} Stop</button></div>
+    ${!vmOn() ? `<p class="vmempty">${!VM.s || VM.s.state === "nokey" ? "Voicemod n'est pas encore branché : demande ta clé gratuite à Voicemod et colle-la dans la fenêtre de Stream Deck PC (carte Voicemod)." : VM.s.state === "refused" ? "Voicemod a refusé la clé : vérifie-la dans Stream Deck PC." : "Ouvre Voicemod sur le PC : tes sons apparaîtront ici."}</p>`
+      : !b ? `<p class="vmempty">Aucun son dans Voicemod pour l'instant.</p>`
+      : `<div class="vmgrid" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${b.sounds.map(x => `<button class="tile${x.enabled && b.enabled ? "" : " off"}" data-vmplay="${esc(x.id)}" data-vmimg="${esc(x.id)}" style="--c:${COLORS.voice}">${VM.img[x.id] ? `<img class="vmpic" src="${VM.img[x.id]}" alt="">` : VMI.sound}<span class="lbl">${esc(x.name)}</span></button>`).join("")}</div>`}`;
+  const g = f.querySelector(".vmgrid"); if (g) g.scrollTop = scroll;
+  vmWantImages();
+}
+$("#vmFolder").addEventListener("click", e => {
+  const t = e.target;
+  if (t.closest('[data-vm="back"]')) { closeFolder(); return; }
+  if (t.closest('[data-vm="stop"]')) { vmAct({ type: "vm_stop" }, "Stop tous les sons"); return; }
+  const bd = t.closest("[data-vmboard]"); if (bd) { VM.board = bd.dataset.vmboard; const g = $("#vmFolder .vmgrid"); if (g) g.scrollTop = 0; drawFolder(); return; }
+  const pl = t.closest("[data-vmplay]"); if (pl) {
+    const x = vmSound(pl.dataset.vmplay); if (pl.classList.contains("off")) { toast("Son réservé à Voicemod PRO."); return; }
+    vmAct({ type: "vm_play", sound: pl.dataset.vmplay }, x ? x.name : "Son");
+    pl.classList.remove("ok"); void pl.offsetWidth; pl.classList.add("ok");
+  }
+});
+/* Éditeur : choix d'une action Voicemod */
+function vmEditorHTML(d) {
+  const sub = d.kind;
+  const boards = ((VM.s && VM.s.boards) || []).filter(b => b.sounds.length);
+  const voices = ((VM.s && VM.s.voices) || []).filter(v => v.enabled);
+  if (!VM.eb || !boards.some(b => b.id === VM.eb)) VM.eb = (boards.find(b => b.sounds.some(x => x.id === d.sound)) || boards[0] || {}).id;
+  const eb = boards.find(b => b.id === VM.eb);
+  const status = C.state !== "on" ? "Branche le PC pour voir tes sons et tes voix Voicemod."
+    : (C.ver || 1) < 4 ? "Ton Stream Deck PC doit être mis à jour (il le fait tout seul, ou bouton Vérifier maintenant)."
+    : !VM.s || VM.s.state === "nokey" ? "Voicemod pas encore branché : colle ta clé Voicemod dans la fenêtre de Stream Deck PC (carte Voicemod)."
+    : VM.s.state === "refused" ? "Voicemod a refusé la clé : vérifie-la dans Stream Deck PC."
+    : VM.s.state !== "on" ? "Ouvre Voicemod sur le PC pour voir tes sons et tes voix." : "";
+  return `<div id="vmPick"><div class="chips">${[["vmboard", "Soundboard (dossier)"], ["vmsound", "Un son"], ["vmvoice", "Une voix"], ["vmtoggle:vc", "Voice changer"], ["vmtoggle:hear", "M'entendre"], ["vmtoggle:mute", "Micro (Voicemod)"]].map(([k, l]) => { const [kk, w] = k.split(":"); const on = sub === kk && (!w || d.what === w); return `<button class="chip" data-vmkind="${k}" aria-pressed="${on}">${l}</button>`; }).join("")}</div>
+    ${status ? `<p class="hint-s" style="margin-top:10px">${status}</p>` : ""}
+    ${sub === "vmsound" && vmOn() ? `<h3>Son</h3><div class="chips">${boards.map(b => `<button class="chip" data-vmeb="${esc(b.id)}" aria-pressed="${b.id === VM.eb}">${esc(b.name)}</button>`).join("")}</div>
+      <div class="chips" style="margin-top:8px;max-height:30vh;overflow:auto">${eb ? eb.sounds.map(x => `<button class="chip" data-vmsound="${esc(x.id)}" data-vmname="${esc(x.name)}" aria-pressed="${d.sound === x.id}">${esc(x.name)}</button>`).join("") : ""}</div>` : ""}
+    ${sub === "vmvoice" && vmOn() ? `<h3>Voix</h3><div class="chips" style="max-height:30vh;overflow:auto">${voices.map(v => `<button class="chip" data-vmvoice="${esc(v.id)}" data-vmname="${esc(v.name)}" aria-pressed="${d.voice === v.id}">${v.fav ? "★ " : ""}${esc(v.name)}</button>`).join("")}</div>` : ""}
+    <p class="hint-s" style="margin-top:8px">${sub === "vmboard" ? "Ouvre tous tes sons Voicemod à la place de la page, rangés par soundboard, avec un bouton Stop." : sub === "vmtoggle" && d.what === "mute" ? "Coupe ton micro dans Voicemod (donc pour Discord, les jeux et le stream s'ils utilisent le micro Voicemod)." : "Aucun raccourci clavier : le Stream Deck parle directement à Voicemod."}</p></div>`;
+}
+
 /* ---------------- pages automatiques ---------------- */
 // Le PC dit quelle appli est au premier plan (seulement quand elle change). Si une page est liée à cette appli,
 // on glisse dessus. Changer de page à la main n'est jamais annulé : on attend le prochain changement d'appli.
@@ -830,7 +962,7 @@ function autoSummary() {
 function onFocus(m, force) {
   C.focus = { app: m.app, name: m.name };
   const now = $("#apNow"); if (now) now.innerHTML = `Appli au premier plan sur le PC : <b>${esc(m.name)}</b>`;
-  if (!st.autoPage || editing || $("#sheetRoot").innerHTML || !$("#setup").hidden) return;
+  if (!st.autoPage || editing || VM.open || $("#sheetRoot").innerHTML || !$("#setup").hidden) return;
   const idx = st.pages.findIndex(p => (p.apps || []).some(a => a.app === m.app));
   if (idx < 0 || idx === st.page) return;
   if (asleep) { st.page = idx; save(); renderTabs(); renderGrid(); return; }
@@ -912,6 +1044,7 @@ addEventListener("pointerup", e => {
   if (t.kind === "media") { mediaPress(g.mk ? g.mk.dataset.mkey : "media_play_pause", g.mk || g.el); return; }
   if (t.kind === "rl") { swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); openRl(); return; }
   if (t.kind === "appvol") { if (!g.rep) volStep(t); return; }
+  if (t.kind && t.kind.startsWith("vm")) { if (t.kind === "vmboard") { swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); } vmPress(t); return; }
   if (t.kind === "mixer") {
     // Au doigt, Android envoie un « clic » juste après le relâchement : il tomberait sur le fond du panneau
     // qui vient de s'ouvrir et le refermerait aussitôt. On l'ignore.
@@ -1061,7 +1194,7 @@ grid.addEventListener("click", e => {
   if (el.classList.contains("slot")) return openEditor(null, +el.dataset.slot);
   const t = findTile(el.dataset.tile); if (!t) return;
   if (editing) return openEditor(t);
-  if (e.detail === 0) { if (t.kind === "appvol") volStep(t); else if (t.kind === "rl") openRl(); else if (t.kind === "mixer") openMixer(); else if (t.kind === "media") { const mk = e.target.closest("[data-mkey]"); mediaPress(mk ? mk.dataset.mkey : "media_play_pause", el); } else press(t); } // clavier : pas de pointerdown
+  if (e.detail === 0) { if (t.kind && t.kind.startsWith("vm")) vmPress(t); else if (t.kind === "appvol") volStep(t); else if (t.kind === "rl") openRl(); else if (t.kind === "mixer") openMixer(); else if (t.kind === "media") { const mk = e.target.closest("[data-mkey]"); mediaPress(mk ? mk.dataset.mkey : "media_play_pause", el); } else press(t); } // clavier : pas de pointerdown
 });
 async function press(t) {
   const sent = sendKeys(t.keys, t.label); // part tout de suite
@@ -1086,7 +1219,20 @@ function openEditor(t, slot) {
 }
 function drawEditor(confirmDel) {
   const d = draft;
-  const typeRow = d.isNew ? `<div class="chips" style="margin-bottom:14px"><button class="chip" data-tkind="button" aria-pressed="${!d.kind}">Bouton</button><button class="chip" data-tkind="media" aria-pressed="${d.kind === "media"}">${ICONS.music} Musique en cours</button><button class="chip" data-tkind="mixer" aria-pressed="${d.kind === "mixer"}">${ICONS.sliders} Mixer</button><button class="chip" data-tkind="rl" aria-pressed="${d.kind === "rl"}">${RLICON} Rocket League</button><button class="chip" data-tkind="appvol" aria-pressed="${d.kind === "appvol"}">${VOLDIR[1]} Volume d'une appli</button></div>` : "";
+  const typeRow = d.isNew ? `<div class="chips" style="margin-bottom:14px"><button class="chip" data-tkind="button" aria-pressed="${!d.kind}">Bouton</button><button class="chip" data-tkind="media" aria-pressed="${d.kind === "media"}">${ICONS.music} Musique en cours</button><button class="chip" data-tkind="mixer" aria-pressed="${d.kind === "mixer"}">${ICONS.sliders} Mixer</button><button class="chip" data-tkind="rl" aria-pressed="${d.kind === "rl"}">${RLICON} Rocket League</button><button class="chip" data-tkind="appvol" aria-pressed="${d.kind === "appvol"}">${VOLDIR[1]} Volume d'une appli</button><button class="chip" data-tkind="vm" aria-pressed="${!!(d.kind && d.kind.startsWith("vm"))}">${VMI.voice} Voicemod</button></div>` : "";
+  if (d.kind && d.kind.startsWith("vm")) {
+    const defName = d.kind === "vmboard" ? "Soundboard" : d.kind === "vmtoggle" ? VMT[d.what] : (d.name || (d.kind === "vmvoice" ? "Voix" : "Son"));
+    $("#sheetRoot").innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true">
+      <h2>${d.isNew ? "Nouvelle case" : "Bouton Voicemod"}</h2>${typeRow}
+      <h3>Action Voicemod</h3>${vmEditorHTML(d)}
+      <label class="field" style="margin-top:14px"><span>Nom</span><input id="eLabel" maxlength="24" value="${esc(d.label || "")}" placeholder="${esc(defName)}"></label>
+      <h3>Couleur</h3><div class="chips">${Object.entries(COLORS).map(([k, v]) => `<button class="sw" style="--c:${v}" data-color="${k}" aria-pressed="${d.color === k}" aria-label="${k}"></button>`).join("")}</div>
+      ${confirmDel ? `<div class="confirm"><span>Supprimer ce bouton ?</span><button class="btn" data-act="keep">Garder</button><button class="btn danger solid" data-act="del-yes">Supprimer</button></div>` : ""}
+      <div class="foot">${d.isNew ? "" : `<button class="btn danger left" data-act="del">Supprimer</button>`}${d.kind !== "vmboard" ? `<button class="btn" data-act="vm-test">Tester</button>` : ""}<button class="btn" data-act="close">Annuler</button><button class="btn primary" data-act="save-tile">Enregistrer</button></div>
+    </div></div>`;
+    if (!VM.s && C.state === "on") mixSend({ type: "vm_get" });
+    return;
+  }
   if (d.kind === "appvol") {
     $("#sheetRoot").innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true">
       <h2>${d.isNew ? "Nouvelle case" : "Volume d'une appli"}</h2>${typeRow}
@@ -1251,7 +1397,7 @@ async function pickLogo(name) {
 }
 
 function readDraft() {
-  const l = $("#eLabel"); if (l) draft.label = draft.kind === "appvol" ? l.value.trim() : (l.value.trim() || draft.label);
+  const l = $("#eLabel"); if (l) draft.label = draft.kind === "appvol" || (draft.kind && draft.kind.startsWith("vm")) ? l.value.trim() : (l.value.trim() || draft.label);
   const o = $("#eOn"); if (o) draft.onLabel = o.value.trim();
   const k = $("#eKey"); if (k) { const mods = draft.keys.filter(x => KEYNAME[x]); draft.keys = [...mods, k.value]; }
 }
@@ -1337,6 +1483,7 @@ function openGuide() {
 /* ---------------- événements ---------------- */
 document.addEventListener("click", async e => {
   const t = e.target;
+  if (VM.open && t.closest(".tab, #editBtn")) closeFolder();
   const pg = t.closest("[data-page]");
   if (pg) { const n = +pg.dataset.page; if (!editing && !SW.busy && n !== st.page && Math.abs(n - st.page) === 1) { SW.dx = 0; SW.measure(); slideTo(n); } else { st.page = n; save(); render(); } return; }
   const nat = t.closest("[data-native]"); if (nat) { call(nat.dataset.native); return; }
@@ -1353,10 +1500,15 @@ document.addEventListener("click", async e => {
       if (k === "media") Object.assign(draft, { kind: "media", label: "Musique", color: "music", w: 2, keys: [], toggle: false });
       else if (k === "rl") { Object.assign(draft, { kind: "rl", label: "Rocket League", color: "music", w: 2, keys: [], toggle: false }); }
       else if (k === "mixer") { delete draft.w; Object.assign(draft, { kind: "mixer", label: "Mixer", color: "mod", icon: "sliders", keys: [], toggle: false }); }
+      else if (k === "vm") { delete draft.w; Object.assign(draft, { kind: "vmboard", label: "", color: "voice", keys: [], toggle: false }); }
       else if (k === "appvol") { delete draft.w; Object.assign(draft, { kind: "appvol", label: "", color: "sound", keys: [], toggle: false, dir: draft.dir || 1 }); }
       else { delete draft.kind; delete draft.w; Object.assign(draft, { label: "Nouveau", color: "sound", icon: "star", keys: freeKeys(draft.id) }); }
       drawEditor(); return; }
     const sz = t.closest("[data-size]"); if (sz) { draft.w = +sz.dataset.size; drawEditor(); return; }
+    const vk = t.closest("[data-vmkind]"); if (vk) { readDraft(); const [kk, w] = vk.dataset.vmkind.split(":"); draft.kind = kk; if (w) draft.what = w; else delete draft.what; draft.label = ""; drawEditor(); return; }
+    const veb = t.closest("[data-vmeb]"); if (veb) { readDraft(); VM.eb = veb.dataset.vmeb; drawEditor(); return; }
+    const vs = t.closest("[data-vmsound]"); if (vs) { readDraft(); draft.sound = vs.dataset.vmsound; draft.name = vs.dataset.vmname; drawEditor(); return; }
+    const vv = t.closest("[data-vmvoice]"); if (vv) { readDraft(); draft.voice = vv.dataset.vmvoice; draft.name = vv.dataset.vmname; drawEditor(); return; }
     const aa = t.closest("[data-avapp]"); if (aa) { readDraft(); draft.app = aa.dataset.avapp; draft.appName = aa.dataset.avname.replace(/ \(fermée\)$/, ""); drawEditor(); return; }
     const ad = t.closest("[data-avdir]"); if (ad) { readDraft(); draft.dir = +ad.dataset.avdir; drawEditor(); return; }
     const ic = t.closest("[data-icon]"); if (ic) { readDraft(); draft.icon = ic.dataset.icon; delete draft.svg; delete draft.img; delete draft.imgCredit; drawEditor(); return; }
@@ -1388,6 +1540,7 @@ document.addEventListener("click", async e => {
   if (act === "rl-keep") { drawRl(); return; }
   if (act === "rl-reset-yes") { if (C.state === "on" && C.ws) try { C.ws.send(JSON.stringify({ type: "rl_reset" })); } catch (e) {} drawRl(); toast("Session remise à zéro."); return; }
   if (act === "toggle") { readDraft(); draft.toggle = !draft.toggle; drawEditor(); }
+  if (act === "vm-test") { readDraft(); if (draft.kind === "vmsound" && !draft.sound || draft.kind === "vmvoice" && !draft.voice) { toast("Choisis d'abord le son ou la voix."); return; } vmPress(draft); return; }
   if (act === "free-keys") { readDraft(); draft.keys = freeKeys(draft.id, draft.keys); delete draft.manual; drawEditor(); toast("Raccourci libre choisi : " + describe(draft.keys) + ". Pense à le régler dans l'appli sur le PC (bouton Tester).", 4200); return; }
   if (act === "av-twin") { readDraft(); draft.twin = draft.twin === false; drawEditor(); return; }
   if (act === "av-test") { readDraft(); if (!draft.app) { toast("Choisis d'abord une appli."); return; } volStep(draft); return; }
@@ -1396,6 +1549,8 @@ document.addEventListener("click", async e => {
   else if (act === "save-tile") {
     readDraft();
     if (draft.kind === "appvol" && !draft.app) { toast("Choisis l'appli dont tu veux régler le volume."); return; }
+    if (draft.kind === "vmsound" && !draft.sound) { toast("Choisis le son Voicemod."); return; }
+    if (draft.kind === "vmvoice" && !draft.voice) { toast("Choisis la voix Voicemod."); return; }
     if (!draft.kind && keyOwners(draft.keys, draft.id).length && !a.dataset.force) {
       drawEditor(); const f = $("#sheetRoot .foot"); if (f) f.insertAdjacentHTML("beforebegin", `<div class="confirm"><span>Ce raccourci est déjà pris : enregistrer quand même ?</span><button class="btn" data-act="free-keys">Raccourci libre</button><button class="btn danger solid" data-act="save-tile" data-force="1">Garder quand même</button></div>`);
       const k = $("#sheetRoot .keydup"); if (k) k.scrollIntoView({ block: "center" }); return;

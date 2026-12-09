@@ -95,6 +95,18 @@ class Api:
             asyncio.run_coroutine_threadsafe(update_mod.check(st, force=True), st.loop)
         return True
 
+    def vm_key(self, key):
+        """Clé de la Control API Voicemod : gardée dans la config du PC, jamais envoyée à la tablette."""
+        st = self._app.st
+        key = "".join(str(key or "").split())[:200]
+        st.cfg["voicemod_key"] = key
+        st.save_cfg()
+        st.event("info", "Clé Voicemod enregistrée : connexion à Voicemod…" if key else "Clé Voicemod retirée.")
+        return True
+
+    def open_vm_key_page(self):
+        webbrowser.open("https://control-api.voicemod.net/getting-started")
+
     def open_guide(self):
         webbrowser.open(GUIDE)
 
