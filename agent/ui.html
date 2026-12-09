@@ -243,6 +243,10 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     st.textContent = v.state === "on" ? "connecté" : v.state === "off" && v.hasKey ? "en attente de Voicemod" : "";
     st.style.color = v.state === "on" ? "var(--green)" : v.state === "refused" ? "var(--red)" : "";
     if (vmEditing) return;
+    // ne redessine que si quelque chose a changé, et jamais pendant que tu tapes la clé
+    const sig = [v.state, v.hasKey, v.text].join("|");
+    if (b.dataset.sig === sig || (document.activeElement && document.activeElement.id === "vmKey")) return;
+    b.dataset.sig = sig;
     if (!v.hasKey || v.state === "refused") {
       b.innerHTML = `<p class="rlnote">${v.state === "refused" ? "Voicemod a refusé la clé : recolle-la, sans espace." : "Pour piloter Voicemod sans raccourci (soundboard rempli tout seul, voix, micro) : demande ta clé gratuite à Voicemod (reçue par mail en quelques minutes), puis colle-la ici."}</p>
         <div class="rlrow"><input id="vmKey" type="password" autocomplete="off" placeholder="Colle ta clé Voicemod" style="flex:1 1 220px"><button class="btn primary" data-act="vm-key-ok">Enregistrer</button><button class="btn" data-act="vm-key-page">Demander une clé</button></div>`;
@@ -287,9 +291,9 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (act === "guide") api.open_guide();
     else if (act === "rl-enable") { b.disabled = true; const err = await api.rl_enable(); if (err) { b.disabled = false; rlEditing = true; alert_(err); setTimeout(() => { rlEditing = false; }, 8000); } else tick(); }
     else if (act === "rl-reset") { await api.rl_reset(); tick(); }
-    else if (act === "vm-key-ok") { await api.vm_key($("#vmKey").value); vmEditing = false; tick(); }
+    else if (act === "vm-key-ok") { const k = ($("#vmKey").value || "").trim(); if (!k) { $("#vmKey").focus(); return; } await api.vm_key(k); vmEditing = false; $("#vmBody").dataset.sig = ""; tick(); }
     else if (act === "vm-key-page") { await api.open_vm_key_page(); }
-    else if (act === "vm-key-change") { vmEditing = false; drawVm({ hasKey: false, state: "nokey" }); vmEditing = true; }
+    else if (act === "vm-key-change") { vmEditing = false; $("#vmBody").dataset.sig = ""; drawVm({ hasKey: false, state: "nokey", text: "" }); vmEditing = true; }
     else if (act === "rl-name") {
       rlEditing = true;
       $("#rlBody").querySelector(".rlme").closest(".rlrow").innerHTML = `Ton pseudo dans Rocket League <input id="rlName" maxlength="32" value="${esc(last && last.rl && last.rl.meHow === "réglé" ? last.rl.me : "")}" placeholder="vide = détection auto"> <button class="btn sm primary" data-act="rl-name-ok">OK</button>`;
@@ -299,6 +303,7 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (act === "quit") api.quit();
   });
 
+  document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "vmKey") { const btn = document.querySelector('[data-act="vm-key-ok"]'); if (btn) btn.click(); } });
   function ready() { api = window.pywebview && window.pywebview.api; if (!api) return; tick(); setInterval(tick, 400); }
   if (window.pywebview && window.pywebview.api) ready(); else window.addEventListener("pywebviewready", ready);
 })();
