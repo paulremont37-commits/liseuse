@@ -420,14 +420,19 @@ function clash(a, b) {
 }
 function hotTiles(exceptId) { const out = []; st.pages.forEach(p => p.tiles.forEach(t => { if (t && !t.kind && t.id !== exceptId && isHot(t.keys)) out.push({ t, page: p.name }); })); return out; }
 function keyOwners(keys, exceptId) { return hotTiles(exceptId).filter(o => (o.how = clash(keys, o.t.keys))); }
+// Raccourcis de Windows qu'un bouton ne doit jamais contenir (Ctrl + Maj + Alt + F4 contient Alt + F4 : le jeu se ferme).
+const DANGER = [[["alt", "f4"], "Alt + F4 : Windows fermerait ton jeu"], [["ctrl", "f4"], "Ctrl + F4 : ferme la fenêtre"],
+  [["alt", "tab"], "Alt + Tab"], [["alt", "esc"], "Alt + Échap"], [["alt", "space"], "Alt + Espace"],
+  [["alt", "enter"], "Alt + Entrée : plein écran"], [["ctrl", "shift", "esc"], "Ctrl + Maj + Échap"], [["ctrl", "w"], "Ctrl + W : ferme l'onglet"]];
+const keyDanger = keys => { if (!isHot(keys)) return ""; const d = DANGER.find(([c]) => c.every(k => keys.includes(k))); return d ? d[1] : ""; };
 function freeKeys(exceptId, skip) {
-  // Ctrl + Alt + Maj + une touche normale (F1 à F12, puis chiffres, puis lettres) : toutes les applis les gèrent
-  // bien (F13 à F24 sont mal lus par Streamlabs, OBS et certaines soundboards), et comme ils ont tous les mêmes
-  // modificateurs, deux raccourcis différents ne peuvent jamais se contenir l'un l'autre.
+  // F13 à F24 : ces touches n'existent sur aucun clavier, donc aucun jeu ni Windows ne s'en sert (pas de Alt + F4 !).
+  // Ctrl + Maj et Ctrl + Alt ne se contiennent pas l'un l'autre ; Ctrl + Alt + Maj seulement sur une touche encore libre.
   const used = hotTiles(exceptId).map(o => o.t.keys), not = skip ? comboOf(skip) : "";
-  const mains = [...Array.from({ length: 12 }, (_, i) => "f" + (i + 1)), ..."1234567890abcdefghijklmnopqrstuvwxyz".split("")];
-  for (const x of mains) { const k = ["ctrl", "alt", "shift", x]; if (comboOf(k) !== not && !used.some(u => clash(k, u))) return k; }
-  return ["ctrl", "alt", "shift", "f12"];
+  const ok = k => comboOf(k) !== not && !keyDanger(k) && !used.some(u => clash(k, u));
+  for (const m of [["ctrl", "shift"], ["ctrl", "alt"], ["ctrl", "alt", "shift"]]) for (let i = 13; i <= 24; i++) { const k = [...m, "f" + i]; if (ok(k)) return k; }
+  for (const x of "jklmnopuvwy".split("")) { const k = ["ctrl", "alt", "shift", x]; if (ok(k)) return k; }
+  return ["ctrl", "shift", "f24"];
 }
 function dupPairs() {  // boutons dont les raccourcis se gênent déjà
   const all = hotTiles(null), dups = [];
@@ -479,6 +484,15 @@ if (!st.streamPack) {
   add("Son du jeu OFF", "volmute", "music"); add("Son du jeu ON", "sound", "music");
   add("Musique", "music", "music", ["media_play_pause"]);
   st.streamPack = 1;
+  try { localStorage.setItem("deck.v1", JSON.stringify(st)); } catch (e) {}
+}
+// Boutons qui avaient reçu un raccourci dangereux (ex. Ctrl + Maj + Alt + F4) : on leur en donne un sûr, une seule fois,
+// et on dit lesquels il faut remettre dans Streamlabs / Discord.
+if (!st.keysSafe) {
+  const fixed = [];
+  st.pages.forEach(p => (p.tiles || []).forEach(t => { if (t && !t.kind && keyDanger(t.keys)) { t.keys = freeKeys(t.id); fixed.push(t); } }));
+  st.keysSafe = 1;
+  if (fixed.length) st.keysMsg = fixed.map(t => `« ${t.label} » → ${describe(t.keys)}`).join(", ");
   try { localStorage.setItem("deck.v1", JSON.stringify(st)); } catch (e) {}
 }
 // Une page = une liste de cases ; null = case vide (les boutons gardent la place où on les a mis).
@@ -607,6 +621,7 @@ function render() { renderTabs(); renderGrid(); $("#editBtn").setAttribute("aria
 function markClashes() {  // en modification : contour rouge sur les boutons dont le raccourci se mélange avec un autre
   if (!editing) return;
   const bad = new Set(); dupPairs().forEach(([x, y]) => { bad.add(x.id); bad.add(y.id); });
+  hotTiles(null).forEach(o => { if (keyDanger(o.t.keys)) bad.add(o.t.id); });
   grid.querySelectorAll("[data-tile]").forEach(el => el.classList.toggle("clash", bad.has(el.dataset.tile)));
 }
 function showDeck() { $("#setup").hidden = true; $("#grid").hidden = false; render(); }
@@ -1353,6 +1368,7 @@ function drawEditor0(confirmDel) {
         <details class="keyman"${d.manual ? " open" : ""}><summary>Choisir le raccourci moi-même</summary><div class="row" style="margin-top:10px;align-items:flex-end"><div class="chips">${["ctrl", "alt", "shift"].map(m => `<button class="chip" data-mod="${m}" aria-pressed="${mods.includes(m)}">${KEYNAME[m]}</button>`).join("")}</div>
         <label class="field" style="flex:0 1 160px"><span>Touche</span><select id="eKey">${KEYS.map(k => `<option value="${k}" ${k === main ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}</select></label></div></details>`}
     ${media ? `<div class="preview">${esc(describe(d.keys))}</div>` : ""}
+    ${!media && keyDanger(d.keys) ? `<div class="keydup"><span>Ce raccourci contient ${esc(keyDanger(d.keys))}. Le PC refuse de l'envoyer.</span><button class="btn primary" data-act="free-keys">Autre raccourci</button></div>` : ""}
     ${(() => { const own = keyOwners(d.keys, d.id); if (!own.length) return "";
       const same = own.filter(o => o.how === "same"), inside = own.filter(o => o.how === "inside"), nm = o => `« ${esc(o.t.label)} »${st.pages.length > 1 ? ` (page ${esc(o.page)})` : ""}`;
       return `<div class="keydup"><span>${same.length ? `Déjà utilisé par ${same.map(nm).join(", ")} : les deux feraient la même chose sur le PC.` : ""}${same.length && inside.length ? " " : ""}${inside.length ? `Se mélange avec ${inside.map(nm).join(", ")} (${inside.map(o => esc(describe(o.t.keys))).join(", ")}) : même touche, et Discord ou Streamlabs déclencheraient les deux à la fois.` : ""}</span><button class="btn primary" data-act="free-keys">Prendre un raccourci libre</button></div>`; })()}
@@ -1610,6 +1626,7 @@ document.addEventListener("click", async e => {
     if (draft.kind === "appvol" && !draft.app) { toast("Choisis l'appli dont tu veux régler le volume."); return; }
     if (draft.kind === "vmsound" && !draft.sound) { toast("Choisis le son Voicemod."); return; }
     if (draft.kind === "vmvoice" && !draft.voice) { toast("Choisis la voix Voicemod."); return; }
+    if (!draft.kind && keyDanger(draft.keys)) { toast(`Raccourci dangereux (${keyDanger(draft.keys)}) : touche « Autre raccourci ».`, 4000); const k = $("#sheetRoot .keydup"); if (k) k.scrollIntoView({ block: "center" }); return; }
     if (!draft.kind && keyOwners(draft.keys, draft.id).length && !a.dataset.force) {
       drawEditor(); const f = $("#sheetRoot .foot"); if (f) f.insertAdjacentHTML("beforebegin", `<div class="confirm"><span>Ce raccourci est déjà pris : enregistrer quand même ?</span><button class="btn" data-act="free-keys">Raccourci libre</button><button class="btn danger solid" data-act="save-tile" data-force="1">Garder quand même</button></div>`);
       const k = $("#sheetRoot .keydup"); if (k) k.scrollIntoView({ block: "center" }); return;
@@ -1718,6 +1735,7 @@ window.liseuseWake = () => { if (C.state !== "on") connect(); paintBattery(); wa
 call("keepScreenOn", true);
 armSleep();
 if (st.usbOk) showDeck(); else showSetup();
+if (st.keysMsg) { const m = st.keysMsg; delete st.keysMsg; save(); setTimeout(() => toast(`Raccourci dangereux corrigé (il contenait Alt + F4) : ${m}. Remets-le dans Streamlabs avec le bouton Tester.`, 12000), 800); }
 connect();
 call("ready");
 window.__deck = { st, C, sendKeys };

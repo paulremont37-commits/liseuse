@@ -365,6 +365,12 @@ async def handler(ws):
                 if not keys:
                     await ws.send(json.dumps({"type": "result", "id": msg.get("id"), "ok": False, "reason": "touche inconnue"}))
                     continue
+                bad = danger(keys)
+                if bad:
+                    st.event("warn", f"{label or 'Bouton'} : raccourci bloqué, il contient {bad}. Change-le sur la tablette (Autre raccourci).")
+                    await ws.send(json.dumps({"type": "result", "id": msg.get("id"), "ok": False,
+                                              "reason": f"raccourci bloqué : il contient {bad}. Touche le crayon puis « Autre raccourci »"}))
+                    continue
                 asyncio.get_running_loop().create_task(do_press(st, ws, msg.get("id"), keys, label))
     except websockets.ConnectionClosed:
         pass
@@ -393,6 +399,22 @@ async def mixer_message(ws, msg):
         await ws.send(json.dumps(await mixer_mod.run(mixer_mod.state)))
     except Exception as e:
         await ws.send(json.dumps({"type": "mixer", "ok": False, "reason": f"{type(e).__name__}: {e}"}))
+
+
+# Raccourcis de Windows qu'un bouton ne doit jamais déclencher, même avec d'autres touches en plus
+# (Ctrl + Maj + Alt + F4 contient Alt + F4 : Windows ferme la fenêtre du jeu).
+DANGER = [({"alt", "f4"}, "Alt + F4 (ferme la fenêtre)"), ({"alt", "tab"}, "Alt + Tab"), ({"alt", "esc"}, "Alt + Échap"),
+          ({"alt", "space"}, "Alt + Espace"), ({"alt", "enter"}, "Alt + Entrée (plein écran)"),
+          ({"ctrl", "shift", "esc"}, "Ctrl + Maj + Échap"), ({"win", "l"}, "Win + L (verrouille le PC)"),
+          ({"ctrl", "w"}, "Ctrl + W (ferme l'onglet)"), ({"ctrl", "f4"}, "Ctrl + F4 (ferme la fenêtre)")]
+
+
+def danger(keys):
+    k = set(keys)
+    for combo, name in DANGER:
+        if combo <= k:
+            return name
+    return ""
 
 
 async def do_press(st, ws, rid, keys, label):
