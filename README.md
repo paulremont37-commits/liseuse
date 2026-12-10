@@ -48,6 +48,7 @@ La même coque fait aussi un Stream Deck : la tablette devient une grille de gro
 
 Fermer la fenêtre range le programme près de l'horloge (il continue de marcher) ; clic droit sur l'icône → **Quitter** pour l'arrêter. `StreamDeckPC.exe --console` lance l'ancienne version en invite de commande.
 3. Pour assigner un bouton dans Discord, Voicemod ou Medal : clique sur le champ du raccourci dans le logiciel, puis appuie sur le bouton de la tablette.
+4. La page **Stream** pilote Streamlabs Desktop (scènes, lancer/couper le live, clip, micro, son du jeu) : dans Streamlabs, Paramètres → Raccourcis clavier, clique dans le champ de l'action puis appuie sur le bouton de la tablette.
 
 Le programme PC n'exécute que des raccourcis clavier et des touches multimédia, et ne règle que des volumes (mixer) : aucune commande ni aucun fichier ne peut être lancé depuis la tablette, et il n'écoute que sur le PC lui-même (127.0.0.1) : seule une tablette branchée et autorisée en débogage USB peut s'y relier. Il envoie aussi à la tablette le titre en cours de lecture (case Musique) et ta session Rocket League (case Rocket League, lue via l'API officielle du jeu, à activer une fois depuis la fenêtre du programme).
 

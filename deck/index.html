@@ -387,7 +387,17 @@ const ICONS = {
   sliders: P('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
   chat: P('<path d="M4 5h16v11H9l-5 4z"/>'),
   camera: P('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
-  keyboard: P('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>')
+  keyboard: P('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>'),
+  // stream (scènes Streamlabs, audio, live)
+  soon: P('<path d="M7 3h10M7 21h10M8 3c0 4 4 5 4 9s-4 5-4 9M16 3c0 4-4 5-4 9s4 5 4 9M10 18.5h4"/>'),
+  chatting: P('<path d="M3 5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H9l-3.5 3v-3H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM18 9h3a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1.5v3L16 17h-4a1 1 0 0 1-1-1v-.5"/>'),
+  gamepad: P('<path d="M7 7h10a5 5 0 0 1 4.9 6l-.6 3a2.6 2.6 0 0 1-4.5 1.2L15 15H9l-1.8 2.2a2.6 2.6 0 0 1-4.5-1.2l-.6-3A5 5 0 0 1 7 7zM7 10v3M5.5 11.5h3M15.5 10.5h.01M17.5 12.5h.01"/>'),
+  pausebars: P('<path d="M8 5v14M16 5v14"/>'),
+  warn: P('<path d="M12 3.5 2.5 20h19zM12 10v4.5M12 17.3h.01"/>'),
+  flag: P('<path d="M5 21V4M5 4h13l-2.5 4.5L18 13H5"/>'),
+  webcam: P('<path d="M3 7h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM16 10.5l6-3.5v10l-6-3.5"/>'),
+  golive: P('<path d="M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>'),
+  micoff: P('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M3 3l18 18"/>')
 };
 const PLUS = P('<path d="M12 5v14M5 12h14"/>');
 const COLORS = { voice: "var(--voice)", mod: "var(--mod)", sound: "var(--sound)", clip: "var(--clip)", music: "var(--music)", pink: "var(--pink)", lime: "var(--lime)", plain: "var(--plain)" };
@@ -455,6 +465,22 @@ function defaults() {
 /* ---------------- état ---------------- */
 let st = { pc: null, code: "", cols: 5, pages: defaults(), page: 0, states: {}, seenHelp: false, sleep: 60, autoPage: true };
 try { const s = JSON.parse(localStorage.getItem("deck.v1") || "null"); if (s && Array.isArray(s.pages)) st = Object.assign(st, s); } catch (e) {}
+// Page « Stream » (Streamlabs Desktop) : ajoutée une seule fois, même sur une tablette déjà réglée.
+// Chaque bouton reçoit un raccourci libre ; il reste à le donner à l'action voulue dans Streamlabs
+// (Paramètres → Raccourcis clavier : clique dans le champ, puis appuie sur le bouton de la tablette).
+if (!st.streamPack) {
+  const page = { id: uid(), name: "Stream", tiles: [] };
+  st.pages.push(page);
+  const add = (label, icon, color, keys) => page.tiles.push({ id: uid(), label, icon, color, keys: keys || freeKeys(null) });
+  [["Ça commence bientôt", "soon"], ["Just Chatting", "chatting"], ["En jeu", "gamepad"], ["Pause", "pausebars"],
+   ["Problème technique", "warn"], ["Fin du stream", "flag"], ["Cam seule", "webcam"]].forEach(([l, i]) => add(l, i, "clip"));
+  add("Lancer le live", "golive", "sound"); add("Couper le live", "stop", "sound"); add("Clip", "clip", "sound");
+  add("Micro OFF", "micoff", "music"); add("Micro ON", "mic", "music");
+  add("Son du jeu OFF", "volmute", "music"); add("Son du jeu ON", "sound", "music");
+  add("Musique", "music", "music", ["media_play_pause"]);
+  st.streamPack = 1;
+  try { localStorage.setItem("deck.v1", JSON.stringify(st)); } catch (e) {}
+}
 // Une page = une liste de cases ; null = case vide (les boutons gardent la place où on les a mis).
 const trimPages = () => st.pages.forEach(p => { p.tiles = p.tiles || []; while (p.tiles.length && !p.tiles[p.tiles.length - 1]) p.tiles.pop(); });
 const save = () => { trimPages(); try { localStorage.setItem("deck.v1", JSON.stringify(st)); } catch (e) {} };
