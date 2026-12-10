@@ -145,6 +145,18 @@ class VM:
             for s in b["sounds"]:
                 s["file"] = self.files.get(f"{b['name']} - {s['name']}") or self.files.get(s["name"]) or s["id"]
 
+    async def refresh(self):
+        """Relit soundboards et voix : Voicemod ne prévient pas quand tu ajoutes ou supprimes un son."""
+        if self.state != "on" or not self.ws:
+            return
+        self.files = {}
+        for a in ("getAllSoundboard", "getMemes", "getVoices"):
+            try:
+                await self.send(a)
+            except Exception:
+                return
+        await asyncio.sleep(0.8)
+
     # ---------------------------------------------------------------- actions de la tablette
     async def play(self, sid):
         f = next((s.get("file", s["id"]) for b in self.boards for s in b["sounds"] if s["id"] == sid), sid)
@@ -231,9 +243,11 @@ class VM:
                 await self.broadcast(self.summary())
                 while not reader.done():
                     try:
-                        await asyncio.wait_for(self.changed.wait(), 30)
+                        await asyncio.wait_for(self.changed.wait(), 60)
                     except asyncio.TimeoutError:
-                        continue
+                        await self.refresh()      # toutes les minutes : sons ajoutés / supprimés dans Voicemod
+                        if not self.changed.is_set():
+                            continue
                     self.changed.clear()
                     await asyncio.sleep(0.15)   # regroupe les changements qui arrivent ensemble
                     await self.broadcast(self.summary())
@@ -274,6 +288,7 @@ async def handle(st, ws, msg):
     if not vm:
         return
     if t == "vm_get":
+        await vm.refresh()     # la tablette ouvre le Soundboard ou l'éditeur : on relit tout de suite
         await ws.send(json.dumps(vm.summary()))
         return
     if t == "vm_bitmaps":
