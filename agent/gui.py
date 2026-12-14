@@ -62,6 +62,8 @@ class Api:
         if st.rl:
             st.rl.status, st.rl.install = rl_mod.api_status()
         if not err:
+            st.cfg["rl_api_wanted"] = True     # si une mise à jour du jeu les coupe, on les réactivera tout seul
+            st.save_cfg()
             st.event("info", "Stats Rocket League activées dans le jeu : relance Rocket League pour qu'elles marchent.")
         return err
 

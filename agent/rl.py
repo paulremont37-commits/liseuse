@@ -229,6 +229,31 @@ class Session:
                 "last": res[-12:][::-1], "live": live}
 
 
+def repair(st, sess):
+    """Une mise à jour du jeu (nouvelle saison…) peut remettre le fichier de config à zéro et couper les stats.
+    Si tu les avais activées, on les réactive tout seul. Renvoie True si le fichier a été réécrit."""
+    if sess.status == "on":
+        if not st.cfg.get("rl_api_wanted"):
+            st.cfg["rl_api_wanted"] = True
+            st.save_cfg()
+        sess.repair_warned = False
+        return False
+    if sess.status != "off" or not st.cfg.get("rl_api_wanted") or not sess.install:
+        return False
+    try:
+        write_ini(sess.install)
+    except OSError:
+        if not getattr(sess, "repair_warned", False):
+            sess.repair_warned = True
+            st.event("warn", "Rocket League : la mise à jour du jeu a coupé les stats. Clique sur « Activer » dans la carte "
+                             "Rocket League, puis relance le jeu.")
+        return False
+    sess.status, sess.install = api_status()
+    st.event("info", "Rocket League : la mise à jour du jeu avait coupé les stats, elles sont réactivées. "
+                     "Relance Rocket League pour qu'elles remarchent.")
+    return True
+
+
 async def loop(st, broadcast):
     """Se connecte au jeu quand il tourne ; prévient les tablettes à chaque match terminé."""
     import websockets
@@ -236,6 +261,11 @@ async def loop(st, broadcast):
     st.rl = sess
     while True:
         sess.status, sess.install = api_status()
+        try:
+            if repair(st, sess):
+                await broadcast(sess.summary())
+        except Exception:
+            pass
         try:
             async with websockets.connect(f"ws://127.0.0.1:{WEB_PORT}", open_timeout=3, ping_interval=None,
                                           max_size=2 ** 22, compression=None) as ws:
