@@ -28,9 +28,29 @@ SESSION_GAP = 6 * 3600   # une pause de plus de 6 h démarre une nouvelle sessio
 
 # --------------------------------------------------------------------------- activation de l'API dans le jeu
 
+_seen_install = ""
+
+
+def running_install():
+    """Si Rocket League tourne, son dossier d'installation (…/rocketleague), quel que soit le disque ou le launcher."""
+    global _seen_install
+    try:
+        import psutil
+        for p in psutil.process_iter(["name", "exe"]):
+            if (p.info.get("name") or "").lower() == "rocketleague.exe" and p.info.get("exe"):
+                d = os.path.dirname(p.info["exe"])            # …/Binaries/Win64
+                root = os.path.dirname(os.path.dirname(d))
+                if os.path.isdir(os.path.join(root, "TAGame", "Config")):
+                    _seen_install = root
+                    return root
+    except Exception:
+        pass
+    return ""
+
+
 def find_install():
-    """Dossier de Rocket League installé par Epic Games (manifestes du launcher), puis emplacements courants."""
-    cands = []
+    """Dossier de Rocket League : jeu en cours, manifestes Epic Games, puis emplacements courants."""
+    cands = [running_install() or _seen_install]
     for f in glob.glob(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item"):
         try:
             with open(f, encoding="utf-8") as h:
@@ -41,6 +61,8 @@ def find_install():
             continue
     cands += [r"C:\Program Files\Epic Games\rocketleague",
               r"C:\Program Files (x86)\Steam\steamapps\common\rocketleague"]
+    cands += [f"{d}:\\{sub}" for d in "DEFG" for sub in ("Epic Games\\rocketleague", "Program Files\\Epic Games\\rocketleague",
+                                                         "SteamLibrary\\steamapps\\common\\rocketleague")]
     for c in cands:
         if c and os.path.isdir(os.path.join(c, "TAGame", "Config")):
             return c

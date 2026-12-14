@@ -65,6 +65,9 @@ class Media:
         self.last = None        # dernier état envoyé (sans la pochette)
         self.art = None         # data URL de la pochette actuelle
         self.art_key = ""
+        self.art_ver = 0        # change quand la pochette arrive en retard (même morceau)
+        self.art_sum = ""
+        self.recheck = []       # moments où on relit la pochette après un changement de morceau
         self.last_t = 0.0
 
     async def read(self):
@@ -95,12 +98,29 @@ class Media:
             pos = dur = 0.0
         title, artist = props.title or "", props.artist or props.album_artist or ""
         key = hashlib.sha1(f"{title}|{artist}|{props.album_title}".encode()).hexdigest()[:12]
+        # Deezer (et d'autres) changent le titre avant la pochette : lue tout de suite, on gardait souvent celle du
+        # morceau d'avant. On la relit donc 1, 2,5, 5 et 10 s après chaque changement de morceau.
+        now_t = time.monotonic()
         if key != self.art_key:
             self.art_key = key
-            self.art = await read_art(props.thumbnail)
+            self.recheck = [now_t + d for d in (1.0, 2.5, 5.0, 10.0)]
+            await self.load_art(props.thumbnail, force=True)
+        elif self.recheck and now_t >= self.recheck[0]:
+            self.recheck.pop(0)
+            await self.load_art(props.thumbnail)
         return {"type": "media", "active": bool(title), "title": title, "artist": artist,
                 "album": props.album_title or "", "app": app_name(s.source_app_user_model_id),
-                "playing": playing, "pos": round(pos, 1), "dur": round(dur, 1), "artId": self.art_key if self.art else ""}
+                "playing": playing, "pos": round(pos, 1), "dur": round(dur, 1),
+                "artId": f"{self.art_key}-{self.art_ver}" if self.art else ""}
+
+    async def load_art(self, ref, force=False):
+        art = await read_art(ref)
+        sm = hashlib.sha1(art.encode()).hexdigest()[:10] if art else ""
+        if force or sm != self.art_sum:
+            if not force and not art:
+                return              # pas encore de nouvelle pochette : on garde l'actuelle
+            self.art, self.art_sum = art, sm
+            self.art_ver += 1
 
     def changed(self, m):
         """Vrai si la tablette doit recevoir une mise à jour (hors avancement normal de la lecture)."""

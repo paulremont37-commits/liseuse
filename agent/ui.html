@@ -275,14 +275,14 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     st.style.color = r.connected ? "var(--green)" : "";
     if (rlEditing) return;
     let h = "";
-    if (r.status === "nogame") h += `<p class="rlnote">Rocket League introuvable sur ce PC (installation Epic Games).</p>`;
+    if (r.status === "nogame") h += `<p class="rlnote">Rocket League introuvable sur ce PC. Lance le jeu une fois : Stream Deck PC le trouvera tout seul.</p>`;
     else if (r.status === "off") h += `<div class="rlrow"><p class="rlnote" style="flex:1 1 220px">Les stats ne sont pas activées dans le jeu. Le bouton écrit le réglage dans le dossier de Rocket League (Windows peut demander l'autorisation).</p><button class="btn primary" data-act="rl-enable">Activer</button></div>`;
     else if (!r.connected) h += `<p class="rlnote">Stats activées. Lance (ou relance) Rocket League : la session se suit toute seule, en ligne seulement.</p>`;
     const sk = r.streak > 0 ? `<span class="chipx up">Série ${r.streak} V</span>` : r.streak < 0 ? `<span class="chipx down">Série ${-r.streak} D</span>` : "";
     if (r.n || r.connected) h += `<div class="rlrow"><span class="rlwl"><span class="w">${r.w} V</span><span class="sep">·</span><span class="l">${r.l} D</span></span>${sk}<span class="chipx">${r.tot.goals} buts · ${r.tot.saves} arrêts</span></div>`;
     h += `<div class="rlrow"><button class="btn sm" data-act="rl-diag">Diagnostic</button><span class="rlnote" style="font-size:13px">Pour voir ce que le jeu envoie (MMR, rang…) et me le copier.</span></div>`;
     h += `<div class="rlrow"><span class="rlme">${r.me ? `Toi : <b>${esc(r.me)}</b> (${esc(r.meHow)})` : "Ton pseudo sera détecté au premier match"}</span><button class="btn sm" data-act="rl-name">${r.meHow === "réglé" ? "Changer" : "Régler"}</button>${r.n ? `<button class="btn sm" data-act="rl-reset" style="margin-left:auto">Remettre à zéro</button>` : ""}</div>`;
-    b.innerHTML = h;
+    if (b._h !== h) { b._h = h; b.innerHTML = h; }   // seulement si ça a changé : sinon les clics tombent dans le vide
   }
 
   async function tick() {
