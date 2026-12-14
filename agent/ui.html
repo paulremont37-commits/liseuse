@@ -107,6 +107,10 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.05fr) min
 .chipx.up{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}
 .chipx.down{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
 .rlnote{color:var(--muted);margin:0;line-height:1.45}
+.diagbox{position:fixed;inset:0;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:24px;z-index:50}
+.diagin{background:#07070c;border:1px solid var(--line,#222);border-radius:20px;padding:20px;width:min(860px,100%);max-height:100%;display:flex;flex-direction:column;gap:12px}
+.diagin h2{margin:0}
+#diagTxt{flex:1;min-height:300px;background:#000;color:#d8d8e8;border:1px solid var(--line,#222);border-radius:12px;padding:12px;font:12px/1.45 ui-monospace,Consolas,monospace;resize:none}
 .rlme{color:var(--muted)}.rlme b{color:var(--fg)}
 .rlme input{height:34px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);color:var(--fg);padding:0 10px;font:inherit;width:170px;user-select:text;-webkit-user-select:text}
 .btn.sm{height:34px;padding:0 12px;font-size:13px}
@@ -236,6 +240,15 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     seq = s.seq; first = false;
   }
 
+  function showDiag(t) {
+    let d = $("#diag");
+    if (!d) { d = document.createElement("div"); d.id = "diag"; d.className = "diagbox"; document.body.appendChild(d); }
+    d.innerHTML = `<div class="diagin"><h2>Diagnostic Rocket League</h2>
+      <p class="rlnote">Lance une partie (même en entraînement), joue un peu, puis touche Actualiser et Copier, et colle-moi le texte. Les pseudos des autres joueurs sont masqués.</p>
+      <textarea id="diagTxt" readonly spellcheck="false"></textarea>
+      <div class="rlrow"><button class="btn" data-act="diag-refresh">Actualiser</button><button class="btn primary" data-act="diag-copy">Copier</button><button class="btn" data-act="diag-close" style="margin-left:auto">Fermer</button></div></div>`;
+    $("#diagTxt").value = t || "";
+  }
   let vmEditing = false;
   function drawVm(v) {
     const st = $("#vmState"), b = $("#vmBody");
@@ -267,6 +280,7 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (!r.connected) h += `<p class="rlnote">Stats activées. Lance (ou relance) Rocket League : la session se suit toute seule, en ligne seulement.</p>`;
     const sk = r.streak > 0 ? `<span class="chipx up">Série ${r.streak} V</span>` : r.streak < 0 ? `<span class="chipx down">Série ${-r.streak} D</span>` : "";
     if (r.n || r.connected) h += `<div class="rlrow"><span class="rlwl"><span class="w">${r.w} V</span><span class="sep">·</span><span class="l">${r.l} D</span></span>${sk}<span class="chipx">${r.tot.goals} buts · ${r.tot.saves} arrêts</span></div>`;
+    h += `<div class="rlrow"><button class="btn sm" data-act="rl-diag">Diagnostic</button><span class="rlnote" style="font-size:13px">Pour voir ce que le jeu envoie (MMR, rang…) et me le copier.</span></div>`;
     h += `<div class="rlrow"><span class="rlme">${r.me ? `Toi : <b>${esc(r.me)}</b> (${esc(r.meHow)})` : "Ton pseudo sera détecté au premier match"}</span><button class="btn sm" data-act="rl-name">${r.meHow === "réglé" ? "Changer" : "Régler"}</button>${r.n ? `<button class="btn sm" data-act="rl-reset" style="margin-left:auto">Remettre à zéro</button>` : ""}</div>`;
     b.innerHTML = h;
   }
@@ -291,6 +305,10 @@ footer .right{display:flex;gap:8px;margin-left:auto}
     else if (act === "guide") api.open_guide();
     else if (act === "rl-enable") { b.disabled = true; const err = await api.rl_enable(); if (err) { b.disabled = false; rlEditing = true; alert_(err); setTimeout(() => { rlEditing = false; }, 8000); } else tick(); }
     else if (act === "rl-reset") { await api.rl_reset(); tick(); }
+    else if (act === "rl-diag") { const t = await api.rl_diag(); showDiag(t); }
+    else if (act === "diag-copy") { const ok = await api.copy_text($("#diagTxt").value); const b2 = document.querySelector('[data-act="diag-copy"]'); if (b2) b2.textContent = ok ? "Copié ✓" : "Sélectionne et copie à la main"; if (!ok) { $("#diagTxt").select(); } }
+    else if (act === "diag-refresh") { showDiag(await api.rl_diag()); }
+    else if (act === "diag-close") { const d = $("#diag"); if (d) d.remove(); }
     else if (act === "vm-key-ok") { const k = ($("#vmKey").value || "").trim(); if (!k) { $("#vmKey").focus(); return; } await api.vm_key(k); vmEditing = false; $("#vmBody").dataset.sig = ""; tick(); }
     else if (act === "vm-key-page") { await api.open_vm_key_page(); }
     else if (act === "vm-key-change") { vmEditing = false; $("#vmBody").dataset.sig = ""; drawVm({ hasKey: false, state: "nokey", text: "" }); vmEditing = true; }

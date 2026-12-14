@@ -97,6 +97,17 @@ class Api:
             asyncio.run_coroutine_threadsafe(update_mod.check(st, force=True), st.loop)
         return True
 
+    def rl_diag(self):
+        import rl as rl_mod
+        try:
+            return rl_mod.diag_text(self._app.st)
+        except Exception as e:
+            return f"Diagnostic impossible : {type(e).__name__}: {e}"
+
+    def copy_text(self, text):
+        """Copie dans le presse-papiers de Windows (ctrl+V ensuite)."""
+        return copy_to_clipboard(str(text or ""))
+
     def vm_key(self, key):
         """Clé de la Control API Voicemod : gardée dans la config du PC, jamais envoyée à la tablette."""
         st = self._app.st
@@ -206,6 +217,33 @@ class App:
                 threading.Event().wait(2)
 
         threading.Thread(target=keep_title, daemon=True).start()
+
+
+def copy_to_clipboard(text):
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+    u32, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    k32.GlobalAlloc.restype = w.HGLOBAL
+    k32.GlobalAlloc.argtypes = [w.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [w.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [w.HGLOBAL]
+    u32.SetClipboardData.argtypes = [w.UINT, w.HANDLE]
+    u32.OpenClipboard.argtypes = [w.HWND]
+    data = (text + "\0").encode("utf-16-le")
+    if not u32.OpenClipboard(None):
+        return False
+    try:
+        u32.EmptyClipboard()
+        h = k32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
+        ptr = k32.GlobalLock(h)
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(h)
+        return bool(u32.SetClipboardData(13, h))        # CF_UNICODETEXT
+    finally:
+        u32.CloseClipboard()
 
 
 def message_box(text):

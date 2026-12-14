@@ -229,6 +229,95 @@ class Session:
                 "last": res[-12:][::-1], "live": live}
 
 
+# --------------------------------------------------------------------------- diagnostic
+# Note ce que le jeu envoie vraiment (événements, champs) pour voir si une nouvelle saison a ajouté des infos,
+# par exemple le MMR ou le rang. Les pseudos et identifiants des autres joueurs sont masqués dans le texte.
+LOOK = ("mmr", "rank", "skill", "tier", "division", "div", "rating", "elo", "matchmaking")
+
+
+class Diag:
+    def __init__(self):
+        self.started = time.time()
+        self.events = {}          # nom d'événement → nombre reçu
+        self.fields = {}          # chemin de champ → exemple de valeur
+        self.samples = {}         # nom d'événement → dernier message (tronqué)
+        self.attempts = 0
+        self.last_error = ""
+        self.connected_at = 0
+
+    def walk(self, obj, path=""):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                self.walk(v, f"{path}.{k}" if path else str(k))
+        elif isinstance(obj, list):
+            for v in obj[:3]:
+                self.walk(v, path + "[]")
+        elif path not in self.fields or len(self.fields) < 400:
+            self.fields.setdefault(path, obj)
+
+    def note(self, ev, data):
+        self.events[ev] = self.events.get(ev, 0) + 1
+        self.walk(data, ev)
+        if ev not in self.samples or self.events[ev] % 50 == 1:
+            self.samples[ev] = data
+
+
+def _mask(obj, me):
+    """Masque pseudos et identifiants des autres joueurs avant copie."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            kl = k.lower()
+            if kl in ("name", "playername") and isinstance(v, str):
+                out[k] = "(moi)" if me and v == me else "(joueur)"
+            elif kl in ("primaryid", "id", "onlineid", "epicaccountid", "uniqueid") and isinstance(v, (str, int)):
+                out[k] = "(id)"
+            else:
+                out[k] = _mask(v, me)
+        return out
+    if isinstance(obj, list):
+        return [_mask(v, me) for v in obj]
+    return obj
+
+
+def diag_text(st):
+    sess = getattr(st, "rl", None)
+    d = getattr(sess, "diag", None)
+    lines = [f"DIAG ROCKET LEAGUE · Stream Deck PC v{getattr(st, 'version', '?')} · {time.strftime('%Y-%m-%d %H:%M')}"]
+    status, inst = api_status()
+    lines.append(f"Jeu trouvé : {'oui' if inst else 'non'}{' · ' + inst if inst else ''}")
+    lines.append(f"API dans le fichier : {status}")
+    if inst:
+        for name in ("TAStatsAPI.ini", "DefaultStatsAPI.ini"):
+            p = os.path.join(inst, "TAGame", "Config", name)
+            if os.path.exists(p):
+                try:
+                    with open(p, encoding="utf-8", errors="ignore") as h:
+                        txt = " | ".join(x.strip() for x in h.read().splitlines() if x.strip())[:300]
+                except OSError as e:
+                    txt = f"illisible ({e})"
+                lines.append(f"{name} : {txt}")
+    if not sess or not d:
+        lines.append("Suivi pas encore démarré.")
+        return "\n".join(lines)
+    me = sess.me()[0]
+    lines.append(f"Connecté au jeu : {'oui' if sess.connected else 'non'} · essais de connexion : {d.attempts}"
+                 + (f" · dernière erreur : {d.last_error}" if d.last_error and not sess.connected else ""))
+    lines.append(f"Matchs suivis cette session : {len(sess.matches)} · pseudo : {'réglé' if sess.name else ('détecté' if me else 'pas encore')}")
+    if not d.events:
+        lines.append("Aucun message reçu du jeu depuis le démarrage (lance une partie, même en entraînement).")
+    else:
+        lines.append("Événements reçus : " + ", ".join(f"{k} ×{v}" for k, v in sorted(d.events.items(), key=lambda x: -x[1])))
+        hits = [(k, v) for k, v in d.fields.items() if any(w in k.lower().rsplit(".", 1)[-1] for w in LOOK)]
+        lines.append("Champs MMR / rang : " + ("; ".join(f"{k} = {json.dumps(v)[:40]}" for k, v in hits) if hits
+                                               else "AUCUN (le jeu n'envoie toujours pas le MMR)"))
+        lines.append(f"Tous les champs vus ({len(d.fields)}) :")
+        lines.append(", ".join(sorted(d.fields))[:6000])
+        for ev, data in d.samples.items():
+            lines.append(f"Exemple {ev} : {json.dumps(_mask(data, me), ensure_ascii=False)[:1500]}")
+    return "\n".join(lines)
+
+
 def repair(st, sess):
     """Une mise à jour du jeu (nouvelle saison…) peut remettre le fichier de config à zéro et couper les stats.
     Si tu les avais activées, on les réactive tout seul. Renvoie True si le fichier a été réécrit."""
@@ -258,6 +347,7 @@ async def loop(st, broadcast):
     """Se connecte au jeu quand il tourne ; prévient les tablettes à chaque match terminé."""
     import websockets
     sess = Session(st)
+    sess.diag = Diag()
     st.rl = sess
     while True:
         sess.status, sess.install = api_status()
@@ -267,9 +357,12 @@ async def loop(st, broadcast):
         except Exception:
             pass
         try:
+            sess.diag.attempts += 1
             async with websockets.connect(f"ws://127.0.0.1:{WEB_PORT}", open_timeout=3, ping_interval=None,
                                           max_size=2 ** 22, compression=None) as ws:
                 sess.connected = True
+                sess.diag.last_error = ""
+                sess.diag.connected_at = time.time()
                 st.event("info", "Rocket League connecté : la session est suivie.")
                 await broadcast(sess.summary())
                 async for raw in ws:
@@ -278,6 +371,7 @@ async def loop(st, broadcast):
                         data = msg.get("Data")
                         if isinstance(data, str):
                             data = json.loads(data)
+                        sess.diag.note(msg.get("Event", "?"), data or {})
                         kind = sess.on_message(msg.get("Event", ""), data or {})
                     except (ValueError, TypeError, KeyError):
                         continue
@@ -288,8 +382,8 @@ async def loop(st, broadcast):
                             st.event("info", f"Rocket League : {'victoire' if last['win'] else 'défaite'} ({last['mode']}) — session {s['w']} V / {s['l']} D")
                         await broadcast(s)
                     # (pas d'envoi pendant le match : la tablette n'affiche que la session, et ça épargne sa batterie)
-        except Exception:
-            pass
+        except Exception as e:
+            sess.diag.last_error = f"{type(e).__name__}: {e}"[:160]
         if sess.connected:
             sess.connected = False
             sess.cur = None
