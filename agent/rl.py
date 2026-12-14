@@ -7,6 +7,7 @@ Le jeu envoie les stats en local (WebSocket 127.0.0.1:49124) une fois l'API acti
 ni les matchs hors ligne). L'API ne donne pas le MMR.
 """
 import asyncio
+import contextlib
 import glob
 import json
 import os
@@ -73,34 +74,80 @@ def ini_path(install):
     return os.path.join(install, "TAGame", "Config", "TAStatsAPI.ini")
 
 
+def ini_values(path):
+    """Réglages lus dans un .ini du jeu (clés en minuscules), ou None s'il n'existe pas."""
+    if not os.path.exists(path):
+        return None
+    vals = {}
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as h:
+            for line in h.read().splitlines():
+                line = line.strip()
+                if line and not line.startswith(";") and "=" in line:
+                    k, v = line.split("=", 1)
+                    vals[k.strip().lower()] = v.strip()
+    except OSError:
+        return None
+    return vals
+
+
+def _on(vals):
+    try:
+        rate = float(vals.get("packetsendrate", "0") or 0)
+    except ValueError:
+        rate = 0.0
+    return rate > 0 and vals.get("webport", "1") != "0"
+
+
 def api_status():
-    """'on' si l'API est activée dans le fichier du jeu, 'off' sinon, 'nogame' si le jeu est introuvable."""
+    """'on' si l'API est activée, 'off' sinon, 'nogame' si le jeu est introuvable.
+    Le jeu reconstruit TAStatsAPI.ini à partir de DefaultStatsAPI.ini quand celui-ci est plus récent (mise à jour
+    du jeu) : il faut donc que les DEUX fichiers aient l'API activée."""
     inst = find_install()
     if not inst:
         return "nogame", ""
-    for name in ("TAStatsAPI.ini", "DefaultStatsAPI.ini"):
-        p = os.path.join(inst, "TAGame", "Config", name)
-        if os.path.exists(p):
-            try:
-                with open(p, encoding="utf-8", errors="ignore") as h:
-                    txt = h.read()
-            except OSError:
-                continue
-            rate = 0.0
-            for line in txt.splitlines():
-                if line.strip().lower().startswith("packetsendrate"):
-                    try:
-                        rate = float(line.split("=", 1)[1])
-                    except ValueError:
-                        rate = 0.0
-            web = "webport=0" not in txt.replace(" ", "").lower()
-            return ("on" if rate > 0 and web else "off"), inst
-    return "off", inst
+    cfg = os.path.join(inst, "TAGame", "Config")
+    ta, de = ini_values(os.path.join(cfg, "TAStatsAPI.ini")), ini_values(os.path.join(cfg, "DefaultStatsAPI.ini"))
+    files = [v for v in (ta, de) if v is not None]
+    if not files:
+        return "off", inst
+    return ("on" if all(_on(v) for v in files) else "off"), inst
+
+
+def _patch_default(path):
+    """Met PacketSendRate=2 dans DefaultStatsAPI.ini en gardant le reste du fichier (commentaires compris)."""
+    with open(path, encoding="utf-8", errors="ignore") as h:
+        lines = h.read().splitlines()
+    out, done, in_sec = [], False, False
+    for line in lines:
+        st_ = line.strip()
+        if st_.startswith("["):
+            if in_sec and not done:
+                out.append("PacketSendRate=2")
+                done = True
+            in_sec = st_.lower() == SECTION.lower()
+        if in_sec and st_.lower().replace(" ", "").startswith("packetsendrate="):
+            out.append("PacketSendRate=2")
+            done = True
+            continue
+        if in_sec and st_.lower().replace(" ", "") == "webport=0":
+            out.append(f"WebPort={WEB_PORT}")
+            continue
+        out.append(line)
+    if not done:
+        if not any(l.strip().lower() == SECTION.lower() for l in lines):
+            out += ["", SECTION]
+        out.append("PacketSendRate=2")
+    with open(path, "w", encoding="utf-8") as h:
+        h.write("\r\n".join(out) + "\r\n")
 
 
 def write_ini(install):
     with open(ini_path(install), "w", encoding="utf-8") as h:
         h.write(INI)
+    default = os.path.join(install, "TAGame", "Config", "DefaultStatsAPI.ini")
+    if os.path.exists(default) and not _on(ini_values(default) or {}):
+        _patch_default(default)
 
 
 def enable_api():
@@ -312,13 +359,20 @@ def diag_text(st):
     if inst:
         for name in ("TAStatsAPI.ini", "DefaultStatsAPI.ini"):
             p = os.path.join(inst, "TAGame", "Config", name)
-            if os.path.exists(p):
+            v = ini_values(p)
+            if v is not None:
                 try:
-                    with open(p, encoding="utf-8", errors="ignore") as h:
-                        txt = " | ".join(x.strip() for x in h.read().splitlines() if x.strip())[:300]
-                except OSError as e:
-                    txt = f"illisible ({e})"
-                lines.append(f"{name} : {txt}")
+                    mt = time.strftime("%d/%m %H:%M", time.localtime(os.path.getmtime(p)))
+                except OSError:
+                    mt = "?"
+                lines.append(f"{name} (modifié le {mt}) : PacketSendRate={v.get('packetsendrate', '—')} · Port={v.get('port', '—')} · "
+                             f"WebPort={v.get('webport', '—')} → {'activé' if _on(v) else 'COUPÉ'}")
+        try:
+            import psutil
+            rl_run = any((p.info.get("name") or "").lower() == "rocketleague.exe" for p in psutil.process_iter(["name"]))
+        except Exception:
+            rl_run = None
+        lines.append(f"Rocket League lancé : {'oui' if rl_run else 'non' if rl_run is not None else '?'}")
     if not sess or not d:
         lines.append("Suivi pas encore démarré.")
         return "\n".join(lines)
@@ -365,6 +419,17 @@ def repair(st, sess):
     return True
 
 
+@contextlib.asynccontextmanager
+async def _closing(ws):
+    try:
+        yield ws
+    finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
 async def loop(st, broadcast):
     """Se connecte au jeu quand il tourne ; prévient les tablettes à chaque match terminé."""
     import websockets
@@ -380,8 +445,18 @@ async def loop(st, broadcast):
             pass
         try:
             sess.diag.attempts += 1
-            async with websockets.connect(f"ws://127.0.0.1:{WEB_PORT}", open_timeout=3, ping_interval=None,
-                                          max_size=2 ** 22, compression=None) as ws:
+            ws_cm = None
+            for host in ("127.0.0.1", "[::1]"):        # le jeu peut n'écouter qu'en IPv6 (localhost)
+                try:
+                    ws_cm = await websockets.connect(f"ws://{host}:{WEB_PORT}", open_timeout=3, ping_interval=None,
+                                                     max_size=2 ** 22, compression=None)
+                    sess.diag.host = host
+                    break
+                except OSError as e:
+                    sess.diag.last_error = f"{type(e).__name__}: {e}"[:160]
+            if ws_cm is None:
+                raise ConnectionRefusedError(sess.diag.last_error or "refusé")
+            async with _closing(ws_cm) as ws:
                 sess.connected = True
                 sess.diag.last_error = ""
                 sess.diag.connected_at = time.time()
