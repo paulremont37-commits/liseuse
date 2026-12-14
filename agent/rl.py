@@ -219,6 +219,8 @@ class Session:
             game = data.get("Game") or {}
             if not guid:          # entraînement / hors ligne : ignoré
                 return False
+            if self.cur and self.cur["guid"] != guid and self.cur.get("winner") is not None:
+                self.finish(self.cur["winner"])          # nouveau match alors que le précédent avait un gagnant
             if not self.cur or self.cur["guid"] != guid:
                 self.cur = {"guid": guid, "t0": time.time(), "targets": {}, "players": [], "teams": [], "playlist": 0}
             c = self.cur
@@ -230,26 +232,41 @@ class Session:
             c["players"] = [{"name": p.get("Name", ""), "team": p.get("TeamNum", 0), "score": p.get("Score", 0),
                              "goals": p.get("Goals", 0), "assists": p.get("Assists", 0), "saves": p.get("Saves", 0),
                              "shots": p.get("Shots", 0), "demos": p.get("Demos", 0)} for p in data.get("Players") or []]
+            # Depuis la saison 25, la fin de match n'envoie plus toujours « MatchEnded » : le gagnant est aussi dans
+            # UpdateState (bHasWinner + Winner = nom de l'équipe). On le garde pour compter le match à sa fermeture.
+            if game.get("bHasWinner") and game.get("Winner"):
+                w = next((t["num"] for t in c["teams"] if t["name"] == game["Winner"]), None)
+                if w is not None:
+                    c["winner"] = w
             if game.get("bHasTarget") and isinstance(game.get("Target"), dict):
                 n = game["Target"].get("Name")
                 if n:
                     c["targets"][n] = c["targets"].get(n, 0) + 1
             return "live"
-        if ev == "MatchEnded" and self.cur and (data.get("MatchGuid") or "") == self.cur["guid"]:
-            c = self.cur
-            m = {"guid": c["guid"], "t": time.time(), "playlist": c["playlist"], "winner": data.get("WinnerTeamNum", -1),
-                 "teams": c["teams"], "players": c["players"], "targets": c["targets"], "ot": c.get("ot", False)}
-            if not any(x["guid"] == m["guid"] for x in self.matches):
-                if self.matches and m["t"] - self.matches[-1]["t"] > SESSION_GAP:
-                    self.reset(save=False)
-                self.matches.append(m)
-                self.save()
-            self.cur = None
-            return "match"
-        if ev == "MatchDestroyed":
+        if ev == "MatchEnded" and self.cur and (data.get("MatchGuid") or "") in ("", self.cur["guid"]):
+            return self.finish(data.get("WinnerTeamNum", self.cur.get("winner", -1)))
+        if ev in ("MatchDestroyed", "MatchEnded"):
+            # match fermé (fin normale ou retour au menu) : compté seulement si un gagnant était connu
+            if self.cur and self.cur.get("winner") is not None:
+                return self.finish(self.cur["winner"])
             self.cur = None
             return "live"
         return False
+
+    def finish(self, winner):
+        c = self.cur
+        self.cur = None
+        if not c:
+            return False
+        m = {"guid": c["guid"], "t": time.time(), "playlist": c["playlist"], "winner": winner if winner is not None else -1,
+             "teams": c["teams"], "players": c["players"], "targets": c["targets"], "ot": c.get("ot", False)}
+        if any(x["guid"] == m["guid"] for x in self.matches):
+            return "live"
+        if self.matches and m["t"] - self.matches[-1]["t"] > SESSION_GAP:
+            self.reset(save=False)
+        self.matches.append(m)
+        self.save()
+        return "match"
 
     # -- résumé envoyé à la tablette et à la fenêtre
     def summary(self):
